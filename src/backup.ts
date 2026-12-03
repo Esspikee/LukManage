@@ -3,7 +3,7 @@ import { coerceFinanceState, isRecord } from "./finance";
 
 const backupFile = registerPlugin<{
   saveJson(options: { filename: string; contents: string }): Promise<{ saved: boolean }>;
-  saveMarkdown(options: { filename: string; contents: string }): Promise<{ saved: boolean }>;
+  saveMarkdown(options: { filename: string; contents: string }): Promise<{ saved: boolean; inDownloads?: boolean }>;
 }>("BackupFile");
 
 export function saveAndroidBackup(filename: string, contents: string) {

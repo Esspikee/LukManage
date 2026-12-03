@@ -206,12 +206,14 @@ PACO Money tracks native notification IDs to avoid reposting the same notificati
 
 ### Personal Budget Review
 
-Open **Current Month → Budgets → Personal Budget Review**, choose a month, and
-select **Download Markdown report**. PACO generates the report offline using the
-configured Personal budget and the selected month's transactions. It includes a
-budget summary, spending groups, a comparison with the corresponding day last
-month when available, and a count of notifications awaiting review. Transaction
-descriptions are optional.
+Go to **Current Month → Budgets** and tap **Download Personal budget report (.md)**.
+On Android 10 or newer, PACO saves the file directly in Downloads. Older Android
+versions open the system save picker. PACO generates the report offline using the
+configured Personal budget and the current month's recorded expenses. It separates
+spending through the snapshot date from later-dated expense records, compares
+equal dates with the prior month when available, and includes spending groups,
+largest expenses by amount, and the count of notifications awaiting review.
+The export excludes transaction descriptions and account details.
 
 Attach the `.md` file to a dedicated ChatGPT chat or project to get recommendations.
 The export includes a review prompt and requires no API key or hosted coach.

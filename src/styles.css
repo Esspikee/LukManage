@@ -1327,23 +1327,6 @@ select:focus {
 
 /* ---- Tables --------------------------------------------------------------- */
 
-.coach-facts {
-  display: grid;
-  gap: 10px;
-}
-
-.coach-facts div {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.coach-facts dd {
-  flex-shrink: 0;
-  margin: 0;
-  font-variant-numeric: tabular-nums;
-}
-
 .table-shell {
   display: grid;
   gap: 6px;

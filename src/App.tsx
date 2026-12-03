@@ -1107,7 +1107,7 @@ export function App() {
         )}
 
       <div hidden={activeSection !== "current" || currentSub !== "budgets"}>
-        <BudgetCoach state={state} day={localDay} cardCategories={creditCardCategories} downloadFile={downloadFile} />
+        <BudgetCoach state={state} cardCategories={creditCardCategories} downloadFile={downloadFile} />
       </div>
 
       {activeSection === "past" && (

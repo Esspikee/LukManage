@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPersonalCoachReport, formatBudgetReviewMarkdown, reviewDateForMonth } from "./budget-coach";
+import { buildPersonalCoachReport, formatBudgetReviewMarkdown } from "./budget-coach";
 import { buildBudgetProgress, createEmptyState } from "./finance";
 import type { Transaction } from "./types";
 
@@ -23,41 +23,44 @@ const state = {
 describe("Personal Budget Coach", () => {
   it("matches the dashboard while comparing spending through the same day", () => {
     const report = buildPersonalCoachReport(state, "2026-12-10", ["TC"])!;
-    const facts = Object.fromEntries(report.facts.map(({ id, value }) => [id, value]));
     const dashboard = buildBudgetProgress(state.transactions, state.budgets, "2026-12", ["TC"])[0];
-    expect(facts).toMatchObject({
-      spent: dashboard.spent, remaining: dashboard.remaining, used: dashboard.percentUsed,
-      current_to_date: 35000, previous_to_date: 20000, days: 21, weekly: 16666,
+    expect(report).toMatchObject({
+      dashboardSpent: dashboard.spent, remainingAfterFuture: dashboard.remaining,
+      toDate: { amount: 35000, count: 2 }, remainingToDate: 65000,
+      futureDated: { amount: 15000, count: 1 }, daysLeft: 21, dailyRoom: 2380,
+      shortTermRoom: { days: 7, amount: 16666 },
+      comparison: { currentCutoff: "2026-12-10", priorCutoff: "2026-11-10", current: { amount: 35000 }, prior: { amount: 20000 } },
+      groups: [{ label: "Card expenses", amount: 25000, count: 1 }, { label: "Other Personal expenses", amount: 10000, count: 1 }],
     });
-    expect(JSON.stringify(report)).not.toContain("Private merchant");
-    expect(JSON.stringify(buildPersonalCoachReport(state, "2026-12-10", ["TC"], true))).toContain("Private merchant");
+    expect(report.largestExpenses.map(({ amount }) => amount)).toEqual([25000, 10000]);
   });
 
   it("covers zero spending, overspending, and the final day of a month", () => {
     expect(buildPersonalCoachReport(createEmptyState(), "2026-12-31", [])).toBeNull();
     const empty = buildPersonalCoachReport({ ...state, transactions: [] }, "2026-12-31", []);
-    expect(empty?.facts).toContainEqual(expect.objectContaining({ id: "spent", value: 0 }));
-    expect(empty?.facts.some(({ id }) => id === "weekly")).toBe(false);
+    expect(empty).toMatchObject({ toDate: { amount: 0, count: 0 }, comparison: null, dailyRoom: null, shortTermRoom: null });
     const over = buildPersonalCoachReport({ ...state, transactions: [expense("over", "2026-12-01", 125000)] }, "2026-12-10", []);
-    expect(over?.facts).toContainEqual(expect.objectContaining({ id: "weekly", value: 0 }));
+    expect(over).toMatchObject({ remainingToDate: -25000, dailyRoom: 0, shortTermRoom: { amount: 0 } });
   });
 
-  it("uses today's date for the current month and the last day for closed months", () => {
-    expect(reviewDateForMonth("2024-03", "2024-03-10")).toBe("2024-03-10");
-    expect(reviewDateForMonth("2024-02", "2024-03-10")).toBe("2024-02-29");
-    expect(reviewDateForMonth("2024-04", "2024-03-10")).toBeNull();
+  it("compares an equal number of days when last month was shorter", () => {
+    const report = buildPersonalCoachReport({ ...state, transactions: [
+      expense("a", "2024-02-29", 20000), expense("b", "2024-03-29", 30000), expense("c", "2024-03-31", 40000),
+    ] }, "2024-03-31", [])!;
+    expect(report.toDate.amount).toBe(70000);
+    expect(report.comparison).toMatchObject({
+      currentCutoff: "2024-03-29", priorCutoff: "2024-02-29", current: { amount: 30000 }, prior: { amount: 20000 },
+    });
   });
 
-  it("exports the budget and review prompt without transaction descriptions unless selected", () => {
-    const exportFor = (includeDescriptions: boolean) => formatBudgetReviewMarkdown(
-      buildPersonalCoachReport(state, "2026-12-10", ["TC"], includeDescriptions)!,
-    );
-    const summary = exportFor(false);
+  it("exports precise amounts, scoped expenses and a review prompt without transaction descriptions", () => {
+    const summary = formatBudgetReviewMarkdown(buildPersonalCoachReport(state, "2026-12-10", ["TC"])!);
     expect(summary).toContain("Personal budget review · 2026-12");
-    expect(summary).toMatch(/Personal monthly limit .*100\.000 COP/);
-    expect(summary).toContain("## Same point last month");
+    expect(summary).toContain("Monthly Personal budget limit — 100000 COP");
+    expect(summary).toContain("Later-dated expenses already recorded for this month — 15000 COP (record count: 1)");
+    expect(summary).toContain("Prior month through 2026-11-10 — 20000 COP");
     expect(summary).toContain("## Review request");
     expect(summary).not.toContain("Private merchant");
-    expect(exportFor(true)).toContain("Private merchant");
+    expect(summary).not.toContain("2026-12-20");
   });
 });
