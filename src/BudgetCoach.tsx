@@ -104,7 +104,7 @@ export function BudgetCoach({ state, day, cardCategories }: { state: FinanceStat
             <input checked={includeMerchants} onChange={(event) => setIncludeMerchants(event.currentTarget.checked)} type="checkbox" />
             Include up to five transaction descriptions in the summary
           </label>
-          <details open={!endpoint ? true : undefined}>
+          <details open>
             <summary>Coach connection</summary>
             <label>Coach endpoint<input value={endpoint} onChange={(event) => setEndpoint(event.currentTarget.value)} inputMode="url" placeholder="https://example.com/coach" /></label>
             <label>Coach access code<input value={token} onChange={(event) => setToken(event.currentTarget.value)} autoComplete="off" type="password" /></label>
