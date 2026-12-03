@@ -85,3 +85,17 @@ test("simultaneous taps result in only one upstream call", async () => {
     assert.equal((await first).status, 200);
   });
 });
+
+test("upstream rejection logs the status and known code without exposing the error body", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  await withCoach({ apiKey: "fake-api-key", upstreamFetch: async () => Response.json({
+    error: { code: "insufficient_quota", message: "private upstream detail" },
+  }, { status: 429 }) }, async (post) => {
+    const response = await post();
+    assert.equal(response.status, 502);
+    assert.deepEqual(await response.json(), { error: "Recommendations unavailable." });
+    assert.deepEqual(warn.mock.calls.map(({ arguments: args }) => args), [
+      ["[coach] OpenAI rejected the request (429) insufficient_quota"],
+    ]);
+  });
+});

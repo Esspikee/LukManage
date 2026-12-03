@@ -6,6 +6,18 @@ const idPattern = /^(?:limit|spent|remaining|used|days|pending|weekly|current_to
 const required = ["limit", "spent", "remaining", "used", "days", "pending"];
 const units = new Set(["COP", "percent", "count", "days"]);
 const digest = (text) => createHash("sha256").update(text).digest();
+const upstreamErrorCodes = new Set([
+  "insufficient_quota", "billing_hard_limit_reached", "api_key_spend_limit_exceeded",
+  "invalid_api_key", "model_not_found", "rate_limit_exceeded", "invalid_json_schema", "unsupported_value",
+]);
+
+class CoachFailure extends Error {
+  constructor(reason, { status, code } = {}) {
+    super(reason);
+    this.status = status;
+    this.code = code;
+  }
+}
 
 function validateReport(report) {
   if (!report || !/^\d{4}-(?:0[1-9]|1[0-2])$/.test(report.month) ||
@@ -63,11 +75,21 @@ async function requestLuna(report, apiKey, upstreamFetch) {
       } },
     }),
   });
-  if (!response.ok) throw new Error("Upstream request failed");
+  if (!response.ok) {
+    const detail = await response.json().catch(() => null);
+    const code = detail?.error?.code;
+    throw new CoachFailure("OpenAI rejected the request", {
+      status: response.status,
+      code: upstreamErrorCodes.has(code) ? code : undefined,
+    });
+  }
   const payload = await response.json();
+  if (payload.status === "incomplete") throw new CoachFailure("OpenAI response was incomplete");
   const text = payload.output?.flatMap((entry) => entry.content ?? []).filter((part) => part.type === "output_text").map((part) => part.text).join("");
-  const advice = JSON.parse(text ?? "");
-  if (!valid(advice.findings) || !valid(advice.actions)) throw new Error("Invalid recommendations");
+  if (!text) throw new CoachFailure("OpenAI returned no recommendations");
+  let advice;
+  try { advice = JSON.parse(text); } catch { throw new CoachFailure("OpenAI returned unreadable recommendations"); }
+  if (!valid(advice?.findings) || !valid(advice?.actions)) throw new CoachFailure("OpenAI returned invalid recommendations");
   return { findings: advice.findings, actions: advice.actions, simulated: false };
 }
 
@@ -130,10 +152,19 @@ export function createCoachServer({ accessCode, apiKey, simulated = false, allow
       }
       let report;
       try { report = validateReport(JSON.parse(Buffer.concat(chunks).toString("utf8"))); } catch { report = null; }
-      if (!report) return send(400, { error: "Invalid budget summary." });
+      if (!report) {
+        console.warn("[coach] Rejected invalid budget summary (400)");
+        return send(400, { error: "Invalid budget summary." });
+      }
       requests.push(Date.now());
       send(200, simulated ? sampleAdvice(report) : await requestLuna(report, apiKey, upstreamFetch));
-    } catch {
+    } catch (error) {
+      // Never log report data, credentials, or the upstream response body.
+      const reason = error instanceof CoachFailure ? error.message
+        : error?.name === "TimeoutError" ? "OpenAI request timed out" : "Unexpected request failure";
+      const status = error instanceof CoachFailure && error.status ? ` (${error.status})` : "";
+      const code = error instanceof CoachFailure && error.code ? ` ${error.code}` : "";
+      console.warn(`[coach] ${reason}${status}${code}`);
       send(502, { error: "Recommendations unavailable." });
     } finally {
       busy = false;
