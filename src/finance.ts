@@ -1,4 +1,4 @@
-import { formatCurrency, normalizeLabel, toNumber, todayIso } from "./format";
+import { formatCurrency, normalizeLabel, parseTransactionAmount, toNumber, todayIso } from "./format";
 import { createBudget, createCardPayment, createCategory, createDebt, createRecurringPayment, createSavingsAccount, createTransaction } from "./storage";
 import type { Budget, CardPayment, Category, Debt, FinanceState, RecurringPayment, SavingsAccount, Transaction, TransactionType } from "./types";
 
@@ -161,6 +161,8 @@ export function coerceFinanceState(input: unknown): FinanceState {
     recurringPayments: Array.isArray(candidate.recurringPayments) ? candidate.recurringPayments : [],
     savingsAccounts: Array.isArray(candidate.savingsAccounts) ? candidate.savingsAccounts : [],
     debts: Array.isArray(candidate.debts) ? candidate.debts : [],
+    notificationReviews: Array.isArray(candidate.notificationReviews) ? candidate.notificationReviews : [],
+    processedNotificationIds: Array.isArray(candidate.processedNotificationIds) ? candidate.processedNotificationIds : [],
     transactions: Array.isArray(candidate.transactions) ? candidate.transactions : [],
   };
 }
@@ -172,6 +174,8 @@ export function createEmptyState(): FinanceState {
     recurringPayments: [],
     savingsAccounts: [],
     debts: [],
+    notificationReviews: [],
+    processedNotificationIds: [],
     transactions: [],
   };
 }
@@ -182,7 +186,7 @@ export function createSampleState(): FinanceState {
     date.setDate(1);
     date.setMonth(date.getMonth() - monthsAgo);
     date.setDate(Math.min(day, new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate()));
-    return date.toISOString().slice(0, 10);
+    return todayIso(date);
   };
   const month = todayIso().slice(0, 7);
   const transactions: Transaction[] = [];
@@ -215,9 +219,14 @@ export function createSampleState(): FinanceState {
   // Current-month items expose overdue, near-limit, and planned-payment states.
   addTransaction(0, 9, "Gasto", "Groceries", "Supermarket", "Monthly grocery top-up", 320000);
   addTransaction(0, 14, "Gasto", "Debt", "Education loan", "Education loan payment", 280000);
+  addTransaction(0, 1, "Gasto", "Personal", "Efectivo", "Sample cash purchase", 90000);
+  addTransaction(0, 2, "Gasto", "Visa Card", "Personal", "Sample online purchase", 260000);
+  addTransaction(0, 2, "Gasto", "Visa Card", "Personal", "Sample subscription", 40000);
+  addTransaction(1, 1, "Gasto", "Personal", "Efectivo", "Sample prior-month purchase", 215000);
 
   return {
     budgets: [
+      createBudget({ category: "Personal", monthlyLimit: 500000 }),
       createBudget({ category: "Groceries", monthlyLimit: 500000 }),
       createBudget({ category: "Transport", monthlyLimit: 250000 }),
       createBudget({ category: "Dining", monthlyLimit: 140000 }),
@@ -298,6 +307,7 @@ export function createSampleState(): FinanceState {
         type: "Gasto",
       }),
     ],
+    notificationReviews: [],
     transactions,
   };
 }
@@ -541,46 +551,49 @@ export function transactionKey(transaction: Transaction) {
   ].join("|");
 }
 
-export function applyTransactionToSavingsAccounts(
-  accounts: SavingsAccount[],
-  transaction: Transaction,
-  creditCardCategories: string[] = [],
-): SavingsAccount[] {
-  return updateSavingsAccountsForTransaction(accounts, transaction, creditCardCategories, 1);
-}
-
 export function reverseTransactionFromSavingsAccounts(
   accounts: SavingsAccount[],
   transaction: Transaction,
-  creditCardCategories: string[] = [],
 ): SavingsAccount[] {
-  return updateSavingsAccountsForTransaction(accounts, transaction, creditCardCategories, -1);
+  const impact = transaction.bankBalanceImpact;
+  return impact ? adjustBankBalance(accounts, impact.accountId, -impact.amount) : accounts;
 }
 
-function updateSavingsAccountsForTransaction(
+export function postTransactionToBank(
   accounts: SavingsAccount[],
   transaction: Transaction,
-  creditCardCategories: string[],
-  direction: 1 | -1,
-): SavingsAccount[] {
-  if (transaction.monto <= 0) return accounts;
-
+  creditCardCategories: string[] = [],
+  requestedAccountId?: string,
+) {
+  let target: SavingsAccount | undefined;
   const categoryKey = normalizeLabel(transaction.categoria).toLowerCase();
-  const cardCategoryKeys = new Set(creditCardCategories.map((category) => normalizeLabel(category).toLowerCase()).filter(Boolean));
-  const isSingleAccountCashFlow = accounts.length === 1 && !cardCategoryKeys.has(categoryKey);
-  const accountByCategory = accounts.find((account) => normalizeLabel(account.bankName).toLowerCase() === categoryKey);
+  const isCard = Boolean(transaction.creditCardDebtId) || creditCardCategories.some((category) =>
+    Boolean(categoryKey) && normalizeLabel(category).toLowerCase() === categoryKey,
+  );
+  const singleBank = accounts.length === 1 ? accounts[0] : undefined;
+  const selectedBank = requestedAccountId === undefined ? undefined : accounts.find((account) => account.id === requestedAccountId);
 
-  if (transaction.gastoIngresoAhorro === "Ingreso") {
-    const target = accountByCategory ?? (isSingleAccountCashFlow ? accounts[0] : undefined);
-    if (!target) return accounts;
-    return accounts.map((account) => account.id === target.id ? { ...account, balance: account.balance + direction * transaction.monto } : account);
+  if (Number.isFinite(transaction.monto) && transaction.monto > 0) {
+    if (transaction.gastoIngresoAhorro === "Ingreso") {
+      target = requestedAccountId === undefined
+        ? accounts.find((account) => normalizeLabel(account.bankName).toLowerCase() === categoryKey) ?? singleBank
+        : selectedBank;
+    } else if (transaction.gastoIngresoAhorro === "Gasto" && !isCard) {
+      target = requestedAccountId === undefined ? singleBank : selectedBank;
+    }
   }
+  if (!target) return { transaction: { ...transaction, bankBalanceImpact: undefined }, savingsAccounts: accounts };
 
-  if (transaction.gastoIngresoAhorro === "Gasto" && isSingleAccountCashFlow) {
-    return accounts.map((account) => ({ ...account, balance: account.balance - direction * transaction.monto }));
-  }
+  const amount = transaction.gastoIngresoAhorro === "Gasto" ? -transaction.monto : transaction.monto;
+  return {
+    transaction: { ...transaction, bankBalanceImpact: { accountId: target.id, amount } },
+    savingsAccounts: adjustBankBalance(accounts, target.id, amount),
+  };
+}
 
-  return accounts;
+function adjustBankBalance(accounts: SavingsAccount[], accountId: string, amount: number): SavingsAccount[] {
+  if (!Number.isFinite(amount) || !accounts.some((account) => account.id === accountId)) return accounts;
+  return accounts.map((account) => account.id === accountId ? { ...account, balance: account.balance + amount } : account);
 }
 
 export function applyTransactionToDebts(debts: Debt[], transaction: Transaction): Debt[] {
@@ -637,6 +650,31 @@ export function budgetKey(budget: Budget) {
 
 export function categoryKey(category: Category) {
   return normalizeLabel(category.name).toLowerCase();
+}
+
+/**
+ * Categories support reporting and budgets; they should never create a second
+ * data-entry chore. Register each transaction category the first time it is
+ * used, with a sensible default colour for its transaction type.
+ */
+export function registerTransactionCategories(state: FinanceState, transactions: Transaction[] = state.transactions): FinanceState {
+  const knownKeys = new Set(state.categories.map(categoryKey).filter(Boolean));
+  const additions: Category[] = [];
+
+  transactions.forEach((transaction) => {
+    const name = normalizeLabel(transaction.categoria);
+    const key = name.toLowerCase();
+    if (!key || knownKeys.has(key)) return;
+
+    const type: TransactionType = transaction.gastoIngresoAhorro === "Ingreso" || transaction.gastoIngresoAhorro === "Ahorro"
+      ? transaction.gastoIngresoAhorro
+      : "Gasto";
+    const color = type === "Ingreso" ? "#57B981" : type === "Ahorro" ? "#7AA2E3" : "#FFC212";
+    additions.push(createCategory({ color, name, type }));
+    knownKeys.add(key);
+  });
+
+  return additions.length ? { ...state, categories: [...state.categories, ...additions] } : state;
 }
 
 export function buildCategoryUsage(state: FinanceState): CategoryUsage[] {
@@ -841,6 +879,13 @@ function daysInMonth(year: number, month: number) {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
 
+export function budgetExpenseKey(transaction: Transaction, cardCategoryKeys: ReadonlySet<string>) {
+  if (transaction.gastoIngresoAhorro !== "Gasto") return "";
+  const category = normalizeLabel(transaction.categoria).toLowerCase();
+  const subcategory = normalizeLabel(transaction.subcategoria).toLowerCase();
+  return cardCategoryKeys.has(category) && subcategory ? subcategory : category;
+}
+
 export function buildBudgetProgress(
   transactions: Transaction[],
   budgets: Budget[],
@@ -853,10 +898,7 @@ export function buildBudgetProgress(
     const parts = transactionDateParts(transaction.fecha);
     if (!parts || `${parts.year}-${String(parts.month).padStart(2, "0")}` !== selectedMonth) return totals;
 
-    const category = normalizeLabel(transaction.categoria);
-    const subcategory = normalizeLabel(transaction.subcategoria);
-    const budgetCategory = cardCategoryKeys.has(category.toLowerCase()) && subcategory ? subcategory : category;
-    const key = budgetCategory.toLowerCase();
+    const key = budgetExpenseKey(transaction, cardCategoryKeys);
     if (!key) return totals;
 
     totals.set(key, (totals.get(key) || 0) + transaction.monto);
@@ -985,28 +1027,6 @@ export function buildHealthIssues(state: FinanceState): HealthIssue[] {
     }
     seenCategories.set(key, category.id);
   });
-
-  if (state.categories.some((category) => categoryKey(category))) {
-    buildCategoryUsage(state)
-      .filter((category) => !category.managed)
-      .forEach((category) => {
-        const usedIn = [
-          category.transactionCount ? `${category.transactionCount} transaction${category.transactionCount === 1 ? "" : "s"}` : "",
-          category.budgetCount ? `${category.budgetCount} budget${category.budgetCount === 1 ? "" : "s"}` : "",
-          category.recurringCount ? `${category.recurringCount} recurring` : "",
-          category.creditCardCount ? `${category.creditCardCount} credit card${category.creditCardCount === 1 ? "" : "s"}` : "",
-        ]
-          .filter(Boolean)
-          .join(", ");
-
-        issues.push({
-          detail: `${category.name} is used in ${usedIn}. Add it to Categories or rename the records using it.`,
-          id: `category-unmanaged-${category.key}`,
-          severity: "info",
-          title: "Category is used but not managed",
-        });
-      });
-  }
 
   state.savingsAccounts.forEach((account) => {
     if (!normalizeLabel(account.bankName)) {
@@ -1159,11 +1179,10 @@ export function isCreditCard(debt: Debt): debt is Debt & { linkedCategory: strin
 /** Expenses charged to this card: Gasto transactions in the card's linked category. */
 export function creditCardCharges(debt: Debt, transactions: Transaction[]): Transaction[] {
   const linked = normalizeLabel(debt.linkedCategory ?? "").toLowerCase();
-  if (!linked) return [];
   return transactions.filter(
     (transaction) =>
       transaction.gastoIngresoAhorro === "Gasto" &&
-      normalizeLabel(transaction.categoria).toLowerCase() === linked,
+      (transaction.creditCardDebtId === debt.id || (!transaction.creditCardDebtId && Boolean(linked) && normalizeLabel(transaction.categoria).toLowerCase() === linked)),
   );
 }
 
@@ -1230,14 +1249,14 @@ export function effectiveDebtBalance(debt: Debt, transactions: Transaction[]): n
 }
 
 export function parseTransactionRow(header: string[], row: string[]): Transaction | null {
-  const fecha = csvValue(header, row, ["fecha", "date"]);
+  const fecha = normalizeLabel(csvValue(header, row, ["fecha", "date"]));
   const tipo = normalizeTransactionType(csvValue(header, row, ["gasto/ingreso/ahorro", "tipo", "type"]));
   const categoria = normalizeLabel(csvValue(header, row, ["categoria", "category"]));
   const subcategoria = normalizeLabel(csvValue(header, row, ["subcategoria", "subcategory"]));
   const descripcion = normalizeLabel(csvValue(header, row, ["descripcion", "description"]));
-  const monto = toNumber(csvValue(header, row, ["monto", "amount"]));
+  const monto = parseTransactionAmount(csvValue(header, row, ["monto", "amount"]));
 
-  if (!fecha || !tipo || !categoria || !descripcion || !Number.isFinite(monto)) return null;
+  if (!isValidTransactionCsvDate(fecha) || !tipo || !categoria || !descripcion || monto === null) return null;
 
   return createTransaction({
     fecha,
@@ -1247,6 +1266,17 @@ export function parseTransactionRow(header: string[], row: string[]): Transactio
     descripcion,
     monto,
   });
+}
+
+function isValidTransactionCsvDate(value: string) {
+  const isDateOnly = /^(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4})$/.test(value);
+  const isIsoTimestamp = /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value));
+  if (!isDateOnly && !isIsoTimestamp) return false;
+  const parts = transactionDateParts(value);
+  if (!parts || parts.year < 1) return false;
+  const date = new Date(0);
+  date.setUTCFullYear(parts.year, parts.month - 1, parts.day);
+  return date.getUTCFullYear() === parts.year && date.getUTCMonth() + 1 === parts.month && date.getUTCDate() === parts.day;
 }
 
 export function parseSavingsRow(header: string[], row: string[]): SavingsAccount | null {

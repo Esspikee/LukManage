@@ -16,7 +16,7 @@ import type { FinanceState } from "./types";
  * model with one migration per change instead of ad-hoc reshaping.
  */
 
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
 
 const DB_NAME = "money-manager";
 const DB_VERSION = 1;
@@ -36,9 +36,12 @@ export interface FinanceRepository {
 
 /**
  * Migrations from schema version N to N+1. `migrations[i]` upgrades a state
- * from version (i + 1) to (i + 2). Empty for now — v1 is the initial model.
+ * from version (i + 1) to (i + 2). v2 adds the notification review queue;
+ * `coerceFinanceState` supplies the missing empty array for v1 records.
  */
-const migrations: Array<(state: FinanceState) => FinanceState> = [];
+const migrations: Array<(state: FinanceState) => FinanceState> = [
+  (state) => coerceFinanceState(state),
+];
 
 export function migrate(record: PersistedRecord): PersistedRecord {
   let version = record.schemaVersion;

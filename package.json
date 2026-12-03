@@ -15,6 +15,8 @@
     "android:run": "pnpm run android:sync && cap run android",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:coach": "node --test server/coach.integration.mjs",
+    "coach:serve": "node server/coach.mjs",
     "test:watch": "vitest"
   },
   "dependencies": {

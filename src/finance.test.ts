@@ -3,7 +3,7 @@ import {
   applyCreditCardPayment,
   applyDebtPayment,
   applyTransactionToDebts,
-  applyTransactionToSavingsAccounts,
+  postTransactionToBank,
   buildBudgetProgress,
   buildCategoryUsage,
   buildCreditCardActivity,
@@ -38,6 +38,7 @@ import {
   previousReportMonth,
   reverseTransactionFromDebts,
   reverseTransactionFromSavingsAccounts,
+  registerTransactionCategories,
   savingsKey,
   sortTransactions,
   transactionDateParts,
@@ -67,6 +68,7 @@ function state(overrides: Partial<FinanceState> = {}): FinanceState {
     recurringPayments: overrides.recurringPayments ?? [],
     savingsAccounts: overrides.savingsAccounts ?? [],
     debts: overrides.debts ?? [],
+    notificationReviews: overrides.notificationReviews ?? [],
     transactions: overrides.transactions ?? [],
   };
 }
@@ -297,7 +299,9 @@ describe("dedup keys", () => {
   });
 });
 
-describe("applyTransactionToSavingsAccounts", () => {
+describe("transaction bank balance impacts", () => {
+  const applyTransactionToSavingsAccounts = (accounts: SavingsAccount[], transaction: Transaction, cardCategories?: string[]) =>
+    postTransactionToBank(accounts, transaction, cardCategories).savingsAccounts;
   const accounts: SavingsAccount[] = [
     { id: "lulo", bankName: "Lulo Bank", balance: 100000 },
     { id: "other", bankName: "Other Bank", balance: 50000 },
@@ -326,8 +330,8 @@ describe("applyTransactionToSavingsAccounts", () => {
       monto: 25000,
     });
 
-    const applied = applyTransactionToSavingsAccounts(accounts, transaction);
-    expect(reverseTransactionFromSavingsAccounts(applied, transaction)).toEqual(accounts);
+    const posted = postTransactionToBank(accounts, transaction);
+    expect(reverseTransactionFromSavingsAccounts(posted.savingsAccounts, posted.transaction)).toEqual(accounts);
   });
 
   it("does not change balances for gastos, ahorros, missing banks, or non-positive amounts", () => {
@@ -342,12 +346,27 @@ describe("applyTransactionToSavingsAccounts", () => {
     const expense = tx({ categoria: "Personal", gastoIngresoAhorro: "Gasto", monto: 25000 });
     const income = tx({ categoria: "Salary", gastoIngresoAhorro: "Ingreso", monto: 50000 });
 
-    const afterExpense = applyTransactionToSavingsAccounts(onlyAccount, expense);
-    const afterIncome = applyTransactionToSavingsAccounts(afterExpense, income);
+    const postedExpense = postTransactionToBank(onlyAccount, expense);
+    const afterExpense = postedExpense.savingsAccounts;
+    const postedIncome = postTransactionToBank(afterExpense, income);
+    const afterIncome = postedIncome.savingsAccounts;
 
     expect(afterIncome[0].balance).toBe(125000);
-    expect(reverseTransactionFromSavingsAccounts(afterIncome, income)).toEqual(afterExpense);
-    expect(reverseTransactionFromSavingsAccounts(afterExpense, expense)).toEqual(onlyAccount);
+    expect(reverseTransactionFromSavingsAccounts(afterIncome, postedIncome.transaction)).toEqual(afterExpense);
+    expect(reverseTransactionFromSavingsAccounts(afterExpense, postedExpense.transaction)).toEqual(onlyAccount);
+  });
+
+  it("credits a selected bank for salary and uses that same account after a rename", () => {
+    const salary = tx({ categoria: "Salary", gastoIngresoAhorro: "Ingreso", monto: 25000 });
+    const posted = postTransactionToBank(accounts, salary, [], "other");
+    expect(posted.savingsAccounts.map(({ balance }) => balance)).toEqual([100000, 75000]);
+    const renamed = posted.savingsAccounts.map((account) => ({ ...account, bankName: "Renamed" }));
+    expect(reverseTransactionFromSavingsAccounts(renamed, posted.transaction).map(({ balance }) => balance)).toEqual([100000, 50000]);
+  });
+
+  it("does not deduct a legacy or imported income that has no recorded bank impact", () => {
+    const salary = tx({ categoria: "Lulo Bank", gastoIngresoAhorro: "Ingreso", monto: 25000 });
+    expect(reverseTransactionFromSavingsAccounts(accounts, salary)).toBe(accounts);
   });
 
   it("does not treat a linked credit-card category as cash movement for one account", () => {
@@ -433,6 +452,20 @@ describe("buildBudgetProgress", () => {
     expect(progress).toMatchObject([
       { budget: { category: "Personal" }, percentUsed: 50, remaining: 500, spent: 500, status: "under" },
     ]);
+  });
+
+  it("counts an expense marked Personal in all three fields once", () => {
+    const labels = { categoria: "personal", subcategoria: "Personal", descripcion: "PERSONAL" };
+    const progress = buildBudgetProgress(
+      [
+        tx({ ...labels, id: "expense", fecha: "2026-03-01", gastoIngresoAhorro: "Gasto", monto: 200 }),
+        tx({ ...labels, id: "income", fecha: "2026-03-02", gastoIngresoAhorro: "Ingreso", monto: 300 }),
+      ],
+      [{ id: "bp", category: "Personal", monthlyLimit: 1000 }],
+      "2026-03",
+    );
+
+    expect(progress).toMatchObject([{ spent: 200, remaining: 800 }]);
   });
 
   it("ignores invalid budgets", () => {
@@ -670,7 +703,7 @@ describe("buildHealthIssues", () => {
     expect(titles).toContain("Category has an invalid type");
   });
 
-  it("flags unmanaged categories only after managed categories exist", () => {
+  it("does not flag categories simply because they are used", () => {
     const unmanagedState = state({
       budgets: [{ id: "b", category: "Transport", monthlyLimit: 1000 }],
       categories: [{ id: "c", name: "Food", type: "Gasto", color: "#D4AF37" }],
@@ -690,17 +723,15 @@ describe("buildHealthIssues", () => {
       transactions: [tx({ id: "t", categoria: "Transport" })],
     });
     const issues = buildHealthIssues(unmanagedState).filter((issue) => issue.title === "Category is used but not managed");
-    expect(issues).toHaveLength(3);
-    expect(issues.map((issue) => issue.detail)).toEqual([
-      "Transport is used in 1 transaction, 1 budget. Add it to Categories or rename the records using it.",
-      "Rent is used in 1 recurring. Add it to Categories or rename the records using it.",
-      "TC is used in 1 credit card. Add it to Categories or rename the records using it.",
-    ]);
+    expect(issues).toEqual([]);
+  });
 
-    const withoutManagedCategories = buildHealthIssues(state({ transactions: [tx({ id: "t", categoria: "Transport" })] })).map(
-      (i) => i.title,
-    );
-    expect(withoutManagedCategories).not.toContain("Category is used but not managed");
+  it("automatically registers a category when a transaction first uses it", () => {
+    const result = registerTransactionCategories(state({ transactions: [tx({ categoria: "Coffee", gastoIngresoAhorro: "Gasto" })] }));
+
+    expect(result.categories).toEqual([
+      expect.objectContaining({ name: "Coffee", type: "Gasto", color: "#FFC212" }),
+    ]);
   });
 
   it("returns no issues for clean data", () => {
@@ -749,6 +780,19 @@ describe("CSV row parsers", () => {
     const header = ["Fecha", "Gasto/Ingreso/Ahorro", "Categoria", "Descripcion", "Monto"];
     const row = ["", "Gasto", "Food", "Lunch", "1000"]; // empty fecha
     expect(parseTransactionRow(header, row)).toBeNull();
+  });
+
+  it.each([
+    ["2026-02-29", "1000"],
+    ["31/04/2026", "1000"],
+    ["2026-12-02 invalid", "1000"],
+    ["2026-12-02", ""],
+    ["2026-12-02", "0"],
+    ["2026-12-02", "1,00"],
+    ["2026-12-02", "abc25000"],
+  ])("rejects an invalid CSV transaction date or amount (%s, %s)", (date, amount) => {
+    const header = ["date", "type", "category", "description", "amount"];
+    expect(parseTransactionRow(header, [date, "Gasto", "Personal", "Sample", amount])).toBeNull();
   });
 
   it("parses recurring payments with header aliases and boolean coercion", () => {
@@ -812,6 +856,8 @@ describe("coerceFinanceState", () => {
       recurringPayments: [],
       savingsAccounts: [],
       debts: [],
+      notificationReviews: [],
+      processedNotificationIds: [],
       transactions: [],
     });
   });

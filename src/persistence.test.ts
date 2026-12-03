@@ -9,6 +9,7 @@ function fullState(): FinanceState {
     recurringPayments: [],
     savingsAccounts: [{ id: "s", bankName: "Lulo", balance: 100 }],
     debts: [],
+    notificationReviews: [],
     transactions: [],
   };
 }
@@ -36,6 +37,8 @@ describe("migrate", () => {
       recurringPayments: [],
       savingsAccounts: [],
       debts: [],
+      notificationReviews: [],
+      processedNotificationIds: [],
       transactions: [],
     });
   });

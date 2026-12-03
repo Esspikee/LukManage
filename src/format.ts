@@ -13,8 +13,17 @@ export function toNumber(value: FormDataEntryValue | string | null) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-export function todayIso() {
-  return new Date().toISOString().slice(0, 10);
+export function todayIso(date = new Date()) {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+export function parseTransactionAmount(value: FormDataEntryValue | string | null): number | null {
+  const amount = normalizeLabel(value).replace(/^\$\s*/, "").replace(/^(-)\s*\$\s*/, "$1");
+  if (!/^-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(amount)) return null;
+  const parsed = Number(amount.replace(/,/g, ""));
+  return Number.isFinite(parsed) && parsed !== 0 ? parsed : null;
 }
 
 export function normalizeLabel(value: FormDataEntryValue | string | null) {

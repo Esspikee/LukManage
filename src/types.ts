@@ -8,6 +8,10 @@ export type Transaction = {
   subcategoria: string;
   descripcion: string;
   monto: number;
+  bankBalanceImpact?: { accountId: string; amount: number };
+  // Set only for notification-captured credit-card purchases. This lets the
+  // user choose any expense category while still linking the charge to a card.
+  creditCardDebtId?: string;
 };
 
 export type SavingsAccount = {
@@ -62,11 +66,27 @@ export type Category = {
   color: string;
 };
 
+export type NotificationReviewKind = "breb-sent" | "breb-received" | "credit-card-purchase";
+
+export type NotificationReview = {
+  id: string;
+  kind: NotificationReviewKind;
+  nativeId: string;
+  notificationText: string;
+  notificationTitle: string;
+  receivedAt: string;
+  sourceApp: string;
+  transaction: Omit<Transaction, "id">;
+};
+
 export type FinanceState = {
   budgets: Budget[];
   categories: Category[];
   recurringPayments: RecurringPayment[];
   savingsAccounts: SavingsAccount[];
   debts: Debt[];
+  notificationReviews: NotificationReview[];
+  // Native notification IDs already posted or queued, including resolved reviews.
+  processedNotificationIds?: string[];
   transactions: Transaction[];
 };

@@ -1,13 +1,14 @@
-# LukManage
+# PACO Money
 
-LukManage is a personal, local-first finance app for tracking bank balances, debts, transactions, past reports, and future cash flow from a phone.
+PACO Money is a personal, local-first finance app for Android. It tracks bank balances, credit-card debt, budgets, transactions, historical reports, and future cash flow from a phone.
 
-The app can be hosted on GitHub Pages, but the finance records entered in the app stay in the browser storage on the device. The repository must not contain real CSV exports, spreadsheet files, or personal backup files.
+Finance records stay on the device. Bank notifications matching an approved automatic rule go directly to transaction history. Other supported notifications go to the review queue. Keep real exports, spreadsheets, and personal backups out of the repository.
 
 ## Privacy Model
 
-- The hosted app shell is static HTML, CSS, and JavaScript.
-- Personal records are stored locally in the phone browser using IndexedDB.
+- The app shell is static HTML, CSS, and JavaScript, bundled inside the Android APK.
+- Personal records are stored locally in the app's WebView using IndexedDB.
+- Captured notification suggestions stay in the Android app's local storage until reviewed or dismissed.
 - JSON and CSV exports are manual backups that should stay private.
 - Real finance files are ignored by git through `.gitignore`.
 - If sensitive files were ever pushed, remove them from git history before treating the repository as clean.
@@ -21,20 +22,20 @@ The app can be hosted on GitHub Pages, but the finance records entered in the ap
 - IndexedDB through a repository layer in `src/persistence.ts`
 - Vitest for logic and persistence tests
 - PWA support through `vite-plugin-pwa`
-- GitHub Pages deployment workflow in `.github/workflows/deploy.yml`
+- GitHub Pages build support for an optional browser version
 - SQLite schema draft in `database/schema.sql` for a possible future desktop route
 
 ## App Structure
 
 The main navigation is intentionally simple:
 
-- Past
+- Past (left-arrow navigation)
   - Historical reports
   - Month, bimester, trimester, quarter, semester, and year filters
   - Flow totals, category charts, and period transactions
-- Current Month
+- Current Month (down-arrow navigation)
   - Overview dashboard
-  - Bank balance, debt, net position, current-month movement, and health status
+  - Bank balance, debt, net position, budget pressure, current-month movement, and health status
   - Monthly category budgets and progress
   - Transaction register using the six columns:
     - `fecha`
@@ -43,16 +44,16 @@ The main navigation is intentionally simple:
     - `Subcategoria`
     - `descripcion`
     - `monto`
-- Future
+- Future (right-arrow navigation)
   - Recurring expected income, expenses, and savings
   - Debt monthly payments
   - Projected end balance
-- Settings
+- Settings (Pacolin)
   - Bank balances
   - Debts
   - Backup/import/export
   - Health checks
-  - Install/status checks
+  - Android install/status and Lulo notification-capture checks
 
 ## Data Safety
 
@@ -72,15 +73,14 @@ Ignored private file patterns include:
 ## Commands
 
 ```powershell
-$env:Path = 'C:\Users\laura\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin;' + $env:Path
-& 'C:\Users\laura\.cache\codex-runtimes\codex-primary-runtime\dependencies\bin\pnpm.cmd' install
-& 'C:\Users\laura\.cache\codex-runtimes\codex-primary-runtime\dependencies\bin\pnpm.cmd' test
-& 'C:\Users\laura\.cache\codex-runtimes\codex-primary-runtime\dependencies\bin\pnpm.cmd' build
+pnpm install
+pnpm test
+pnpm run build:web
 ```
 
 ## Android APK (local-only)
 
-LukManage can be bundled as a Capacitor Android app. The APK contains the built
+PACO Money is bundled as a Capacitor Android app. The APK contains the built
 web app, so normal use does not need GitHub Pages, a backend, an API key, or an
 internet connection. The Android app uses its own device-local storage.
 
@@ -111,10 +111,8 @@ commit `android/local.properties`, signing keys, APKs, AABs, or personal
 backups.
 
 ```powershell
-# Build the assets with Android-safe relative URLs (no GitHub Pages base path)
-pnpm run build:android
-
-# Copy the build into the native Android project and sync Capacitor plugins
+# Always use this command before building an APK. It creates Android-safe
+# relative asset URLs, then copies the assets into the native project.
 pnpm run android:sync
 
 # Regenerate launcher and splash artwork from resources/
@@ -141,9 +139,8 @@ For a release APK, use Android Studio's signing wizard above instead of committi
 keys or passwords to this repository.
 
 The Android launcher and splash screens are generated from `resources/icon.png`
-and `resources/splash.png`, which are based on the existing LukManage icon.
-Update those source assets and run `pnpm run android:assets` before committing a
-new native visual identity.
+and `resources/splash.png`. Pacolin's in-app settings image is
+`public/pacolin.png`.
 
 The Android build disables the web PWA service worker because assets are bundled
 inside the APK. The GitHub Pages build remains available through `pnpm run
@@ -160,7 +157,7 @@ same structured transaction parser and Keep / Re-do review remain in use.
 Preview locally:
 
 ```powershell
-& 'C:\Users\laura\.cache\codex-runtimes\codex-primary-runtime\dependencies\bin\pnpm.cmd' preview --host 127.0.0.1 --port 4173
+pnpm preview --host 127.0.0.1 --port 4173
 ```
 
 The GitHub Pages preview path is:
@@ -169,34 +166,90 @@ The GitHub Pages preview path is:
 http://127.0.0.1:4173/LukManage/
 ```
 
-## Phase Plan
+### Lulo notification capture on Android
 
-Phase 1 is the personal-use foundation:
+The installed Android app can place a small, local review queue in **Current
+Month → Transactions**. Approved automatic rules can write matching transactions
+directly to the register.
 
-- Keep the three main tabs stable.
-- Polish phone layout and first setup.
-- Make backup/restore clear and reliable.
-- Keep personal files out of git.
-- Add tests around data logic as flows change.
+To enable it, open **Settings → Install → Lulo notification capture**, select
+**Allow notification access**, and enable PACO Money in Android Settings. The
+listener keeps only notifications from the official Lulo Android package
+(`co.com.lulobank.production`) whose content matches one of these approved
+transaction patterns:
 
-Phase 2 improves daily use:
+- `Envío con Bre-B exitoso` → suggested `Gasto`
+- `Recibiste plata por Bre-B` → suggested `Ingreso`
+- `Compra realizada` together with `tarjeta de crédito` → suggested `Gasto`
+  (a purchase on the configured card is prefilled with category `TC`)
 
-- Budgets and current-month progress. Started with monthly category limits in `Current Month > Budgets`.
-- Better category management. Started with managed category names, types, colors, chart coloring, and CSV backup in `Current Month > Categories`.
-- Debt payment workflow. Started with posting debt payments to transactions while reducing the debt balance.
-- Faster daily transaction review. Started with search, type, category filters, sorting, and visible-row totals in `Current Month > Transactions`.
-- Stronger data health checks. Started with actionable review links, duplicate transaction detection, and unmanaged-category warnings for manual, imported, or posted rows.
-- More useful reports. Started with month-by-month trend charts inside the selected report period.
-- More practical future projections. Started with an actionable monthly due list, rolling projected-balance chart, monthly projection table, and recurring-to-transaction posting.
-- Stronger installable-phone experience. Started with PWA identity colors and `Settings > Install` status.
+For every item, PACO Money extracts only the amount and uses Android's
+notification timestamp. Category, subcategory, and description remain blank
+until you enter them in the review queue, except credit-card purchases whose
+notification matches the card ending configured in `VITE_LULO_CARD_ENDING` in
+the local `.env.local` build file. Leave it unset to review unmatched purchases
+with a blank category. Credit-card purchases are linked to the one configured credit card
+without forcing a description or deducting the bank balance a second time.
 
-Phase 3 investigates automation:
+### Approved automatic rules
 
-- Android notification listener routes.
-- Bank email parsing.
-- CSV or statement imports.
-- Tasker or MacroDroid workflows.
-- OCR only as a fallback.
-- Direct bank integrations only if they are safe and worth the tradeoff.
+PACO Money posts these Lulo notifications using the notification amount and date.
 
-Automation should send detected transactions to a review queue with duplicate detection. It should not silently write messy notification data into final records.
+- Credit-card purchase containing `UBER` → `Gasto` → `TC` → `Transporte`, with description `UBER`.
+- Credit-card purchase containing `Amazon` → `Gasto` → `TC` → `Personal`, with description `Amazon`.
+- Credit-card purchase containing `Spotify` → `Gasto` → `TC` → `Personal`, with description `Suscripcion`.
+- `Envío con Bre-B exitoso` → `Gasto` → `Personal` → `Efectivo`, with description `Breb`.
+  This expense counts against the `Personal` budget for the transaction month.
+- `Recibiste plata por Bre-B` → `Ingreso` → `Personal` → `Efectivo`, with description `Breb`.
+
+PACO Money tracks native notification IDs to avoid reposting the same notification.
+
+### Personal Budget Coach
+
+Open **Current Month → Budgets → Personal Budget Coach** for an offline budget
+summary. **Get recommendations** sends the facts shown in that summary to
+an authenticated coach endpoint and displays its findings and actions in the app.
+Transaction descriptions are excluded unless explicitly selected.
+
+The coach server is a standalone Node service. Run `pnpm test:coach` for
+the API contract tests. For local testing, set `COACH_SAMPLE_MODE=1` and
+`COACH_ACCESS_CODE` to a test-only code of at least 24 characters, then run
+`pnpm coach:serve`. The server listens on port 8787 by default.
+
+For a hosted deployment, run `node server/coach.mjs` with Node 22 or newer,
+`COACH_HOST=0.0.0.0`, and the host-provided `PORT`. Use `/health` as the
+host health check. Set `COACH_ACCESS_CODE` to a randomly generated code and
+`OPENAI_API_KEY` in the host's secret settings. Leave sample mode off. The
+Android app uses `https://localhost` as its origin. Add trusted browser
+origins explicitly with `COACH_ORIGINS` only if also using the browser app.
+Use an HTTPS URL ending in `/coach` and enter the coach access code in the
+app. Set `VITE_BUDGET_COACH_URL` at build time to prefill the public endpoint
+if desired. Never place API keys or access codes in Vite build variables.
+
+For Render, connect the repository and choose the root `render.yaml` Blueprint.
+Enter `OPENAI_API_KEY` in Render when prompted. Render generates a separate
+`COACH_ACCESS_CODE`. Enter that code and the service's HTTPS URL ending in
+`/coach` in the Android app's **Coach connection** settings.
+
+When a reviewed, imported, or manually entered transaction uses a new category,
+PACO Money registers that category automatically for reports and budgets. There
+is no separate category-maintenance screen.
+
+Lulo promotions, balance reminders, login messages, and every notification
+that does not exactly match those conditions are discarded by the Android
+listener. Captured notifications stay on the phone in the app's local storage;
+no bank credential, API key, or server is involved.
+
+## Quality checks
+
+The project uses Vitest for finance and persistence logic. Before sharing a new
+Android build, run:
+
+```powershell
+pnpm test
+pnpm run android:sync
+cd android
+.\gradlew.bat lintDebug testDebugUnitTest assembleDebug
+```
+
+Only notifications matching an approved automatic rule can post directly to the register.

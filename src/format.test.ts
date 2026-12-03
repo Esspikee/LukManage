@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { normalizeLabel, parseCsv, toCsv, toNumber } from "./format";
+import { normalizeLabel, parseCsv, toCsv, toNumber, todayIso } from "./format";
+
+describe("todayIso", () => {
+  it("uses local date components around a day and month boundary", () => {
+    expect(todayIso(new Date(2026, 10, 30, 23, 59))).toBe("2026-11-30");
+    expect(todayIso(new Date(2026, 11, 1, 0, 1))).toBe("2026-12-01");
+  });
+});
 
 describe("toNumber", () => {
   it("parses currency strings from the source sheet", () => {

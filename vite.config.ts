@@ -27,8 +27,8 @@ export default defineConfig(({ mode }) => {
         registerType: "autoUpdate",
         includeAssets: ["icons/apple-touch-icon.png"],
         manifest: {
-          name: "LukManage",
-          short_name: "LukManage",
+          name: "PACO Money",
+          short_name: "PACO Money",
           description: "Local-first personal finance for savings, debts, reports, and future cash flow.",
           theme_color: "#171721",
           background_color: "#171721",

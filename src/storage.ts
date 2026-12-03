@@ -1,9 +1,9 @@
-import type { Budget, CardPayment, Category, Debt, RecurringPayment, SavingsAccount, Transaction } from "./types";
+import type { Budget, CardPayment, Category, Debt, NotificationReview, RecurringPayment, SavingsAccount, Transaction } from "./types";
 
 // Persistence (load/save) now lives in ./persistence behind the FinanceRepository
 // interface. This module keeps the pure entity factories and id generation.
 
-export function newId(prefix: "saving" | "debt" | "transaction" | "recurring" | "budget" | "category" | "payment") {
+export function newId(prefix: "saving" | "debt" | "transaction" | "recurring" | "budget" | "category" | "payment" | "review") {
   return `${prefix}_${crypto.randomUUID()}`;
 }
 
@@ -33,4 +33,8 @@ export function createCategory(input: Omit<Category, "id">): Category {
 
 export function createCardPayment(input: Omit<CardPayment, "id">): CardPayment {
   return { id: newId("payment"), ...input };
+}
+
+export function createNotificationReview(input: Omit<NotificationReview, "id">): NotificationReview {
+  return { id: newId("review"), ...input };
 }

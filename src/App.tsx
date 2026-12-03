@@ -1,6 +1,8 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowLeft,
   ArrowRight,
   BarChart3,
   CalendarRange,
@@ -8,17 +10,14 @@ import {
   Circle,
   CreditCard,
   Download,
-  Forward,
   Landmark,
   LayoutDashboard,
   Mic,
   Plus,
   ReceiptText,
   Scale,
-  Settings,
   Sparkles,
   Smartphone,
-  Tags,
   Trash2,
   Upload,
   X,
@@ -34,25 +33,26 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { formatCurrency, normalizeLabel, parseCsv, toCsv, toNumber, todayIso } from "./format";
+import { formatCurrency, normalizeLabel, parseCsv, parseTransactionAmount, toCsv, toNumber, todayIso } from "./format";
 import {
   createBudget,
-  createCategory,
   createDebt,
+  createNotificationReview,
   createRecurringPayment,
   createSavingsAccount,
   createTransaction,
 } from "./storage";
 import { repository } from "./persistence";
-import type { Budget, Category, Debt, FinanceState, RecurringPayment, SavingsAccount, Transaction, TransactionType } from "./types";
+import { BudgetCoach } from "./BudgetCoach";
+import { parseFinanceBackup, saveAndroidBackup } from "./backup";
+import type { Budget, Category, Debt, FinanceState, NotificationReview, RecurringPayment, SavingsAccount, Transaction, TransactionType } from "./types";
 import {
   budgetKey,
+  categoryKey,
   applyCreditCardPayment,
   applyDebtPayment,
   applyTransactionToDebts,
-  applyTransactionToSavingsAccounts,
   buildBudgetProgress,
-  buildCategoryUsage,
   buildCreditCardActivity,
   buildDebtOverview,
   buildForecast,
@@ -64,10 +64,8 @@ import {
   debtPayoffMonths,
   effectiveDebtBalance,
   isCreditCard,
-  coerceFinanceState,
   createEmptyState,
   createSampleState,
-  categoryKey,
   debtKey,
   filterTransactions,
   importMessage,
@@ -79,7 +77,9 @@ import {
   parseTransactionRow,
   periodMonthLength,
   previousReportMonth,
+  postTransactionToBank,
   recurringPaymentKey,
+  registerTransactionCategories,
   reportPeriods,
   reverseTransactionFromDebts,
   reverseTransactionFromSavingsAccounts,
@@ -90,12 +90,21 @@ import {
   transactionFromRecurringPayment,
   uniqueSorted,
 } from "./finance";
-import type { BudgetProgress, CategoryUsage, DebtOverview, ForecastData, HealthIssue, ReportComparison, ReportData, ReportPeriod } from "./finance";
+import type { BudgetProgress, DebtOverview, ForecastData, HealthIssue, ReportComparison, ReportData, ReportPeriod } from "./finance";
 import { parseVoiceTransaction, type VoiceTransactionDraft } from "./voice";
 import { buildVoiceContext, startVoiceRecognition, type VoiceRecognitionSession } from "./voice-recognition";
+import {
+  acknowledgeCapturedNotifications,
+  capturedNotifications,
+  isNativeNotificationCaptureAvailable,
+  notificationCaptureEnabled,
+  openNotificationCaptureSettings,
+  parseLuloNotification,
+} from "./notifications";
 
 type Section = "past" | "current" | "future" | "settings";
-type CurrentSub = "overview" | "transactions" | "budgets" | "categories";
+const transactionAmountError = "Enter a valid amount other than zero.";
+type CurrentSub = "overview" | "transactions" | "budgets";
 type SettingsSub = "savings" | "debts" | "backup" | "health" | "install";
 type CsvKind = "transactions" | "savings" | "debts" | "recurring" | "budgets" | "categories";
 type NavigateFn = (section: Section, sub?: CurrentSub | SettingsSub) => void;
@@ -116,12 +125,6 @@ const transactionEntryTypes: TransactionType[] = ["Gasto", "Ingreso"];
 const chartColors = ["#FFC212", "#D99E0B", "#8C6A10", "#FFDD7A", "#9A9AA5", "#F0F0F3"];
 const chartGold = "#FFC212";
 const backupMetaKey = "lukmanage-backup-meta";
-
-function colorForTransactionType(type: TransactionType) {
-  if (type === "Ingreso") return "#57B981";
-  if (type === "Ahorro") return "#7AA2E3";
-  return "#FFC212";
-}
 
 function loadBackupMeta(): BackupMeta {
   if (typeof window === "undefined") return { lastExportAt: "" };
@@ -165,7 +168,8 @@ export function App() {
   const [currentSub, setCurrentSub] = useState<CurrentSub>("overview");
   const [settingsSub, setSettingsSub] = useState<SettingsSub>("savings");
   const [importSummary, setImportSummary] = useState("");
-  const [reportMonth, setReportMonth] = useState(todayIso().slice(0, 7));
+  const [localDay, setLocalDay] = useState(() => todayIso());
+  const [reportMonth, setReportMonth] = useState(() => todayIso().slice(0, 7));
   const [reportPeriod, setReportPeriod] = useState<ReportPeriod>("month");
   const [state, setState] = useState<FinanceState>(() => createEmptyState());
   const [backupMeta, setBackupMeta] = useState<BackupMeta>(() => loadBackupMeta());
@@ -174,6 +178,28 @@ export function App() {
   const [isStandalone, setIsStandalone] = useState(() => isAppStandalone());
   const [isOnline, setIsOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine));
   const [serviceWorkerReady, setServiceWorkerReady] = useState(false);
+  const [notificationCaptureActive, setNotificationCaptureActive] = useState(false);
+  const pendingNotificationAcks = useRef(new Set<string>());
+  const currentMonth = localDay.slice(0, 7);
+
+  useEffect(() => {
+    let timer = 0;
+    const refreshDay = () => {
+      window.clearTimeout(timer);
+      const now = new Date();
+      setLocalDay(todayIso(now));
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      timer = window.setTimeout(refreshDay, midnight.getTime() - now.getTime());
+    };
+    refreshDay();
+    window.addEventListener("focus", refreshDay);
+    document.addEventListener("visibilitychange", refreshDay);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", refreshDay);
+      document.removeEventListener("visibilitychange", refreshDay);
+    };
+  }, []);
 
   const navigate: NavigateFn = (section, sub) => {
     setActiveSection(section);
@@ -186,7 +212,7 @@ export function App() {
     repository
       .load()
       .then((persisted) => {
-        if (!cancelled) setState(persisted);
+        if (!cancelled) setState(registerTransactionCategories(persisted));
       })
       .finally(() => {
         if (!cancelled) setLoaded(true);
@@ -200,8 +226,24 @@ export function App() {
     // Don't persist until the initial load has populated state, or we'd
     // overwrite stored data with the empty bootstrap state.
     if (!loaded) return;
-    void repository.save(state);
+    const pending = pendingNotificationAcks.current;
+    const persistedIds = pending.size
+      ? (state.processedNotificationIds ?? []).filter((id) => pending.has(id))
+      : [];
+    void repository.save(state).then(async () => {
+      const ready = persistedIds.filter((id) => pending.has(id));
+      if (!ready.length) return;
+      await acknowledgeCapturedNotifications(ready);
+      ready.forEach((id) => pending.delete(id));
+    }).catch(() => {
+      console.error("Could not save app data or acknowledge Lulo notifications.");
+    });
   }, [state, loaded]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    void refreshNotificationCapture();
+  }, [loaded]);
 
   useEffect(() => {
     const handleBeforeInstallPrompt = (event: Event) => {
@@ -278,21 +320,86 @@ export function App() {
     [previousReport, report, reportPeriod],
   );
   const currentMonthReport = useMemo(
-    () => buildReport(state.transactions, todayIso().slice(0, 7), "month", state.categories),
-    [state.categories, state.transactions],
+    () => buildReport(state.transactions, currentMonth, "month", state.categories),
+    [currentMonth, state.categories, state.transactions],
   );
-  const forecast = useMemo(() => buildForecast(state), [state]);
+  const forecast = useMemo(() => buildForecast(state, currentMonth), [currentMonth, state]);
   const debtOverview = useMemo(() => buildDebtOverview(state.debts, state.transactions), [state.debts, state.transactions]);
   const creditCardCategories = useMemo(
     () => state.debts.filter(isCreditCard).map((debt) => debt.linkedCategory),
     [state.debts],
   );
   const budgetProgress = useMemo(
-    () => buildBudgetProgress(state.transactions, state.budgets, todayIso().slice(0, 7), creditCardCategories),
-    [creditCardCategories, state.budgets, state.transactions],
+    () => buildBudgetProgress(state.transactions, state.budgets, currentMonth, creditCardCategories),
+    [creditCardCategories, currentMonth, state.budgets, state.transactions],
   );
-  const categoryUsage = useMemo(() => buildCategoryUsage(state), [state]);
   const healthIssues = useMemo(() => buildHealthIssues(state), [state]);
+
+  async function refreshNotificationCapture() {
+    if (!isNativeNotificationCaptureAvailable()) return;
+    setNotificationCaptureActive(await notificationCaptureEnabled());
+
+    const captured = await capturedNotifications();
+    const parsed = [...new Map(captured.map((notification) => [notification.id, notification])).values()]
+      .map((notification) => ({ notification, parsed: parseLuloNotification(notification) }))
+      .filter((item): item is { notification: Awaited<ReturnType<typeof capturedNotifications>>[number]; parsed: NonNullable<ReturnType<typeof parseLuloNotification>> } => Boolean(item.parsed));
+    if (!parsed.length) return;
+
+    parsed.forEach(({ notification }) => pendingNotificationAcks.current.add(notification.id));
+    setState((current) => {
+      const existingNativeIds = new Set(current.notificationReviews.map((review) => review.nativeId));
+      const processedNativeIds = new Set(current.processedNotificationIds ?? []);
+      const unprocessed = parsed.filter(({ notification }) => !processedNativeIds.has(notification.id));
+      // Re-run persistence when Android redelivers a saved item, so the
+      // native queue can be acknowledged even if the finance data is unchanged.
+      if (!unprocessed.length) return { ...current };
+      const newItems = unprocessed.filter(({ notification }) => !existingNativeIds.has(notification.id));
+      const creditCard = current.debts.filter(isCreditCard)[0];
+      const automatic = newItems.filter(({ parsed: draft }) => draft.autoPost);
+      const automaticTransactions = automatic
+        .map(({ parsed: draft }) => createTransaction({
+          ...draft.transaction,
+          ...(draft.kind === "credit-card-purchase" && creditCard ? { creditCardDebtId: creditCard.id } : {}),
+        }));
+      const additions = newItems
+        .filter(({ parsed: draft }) => !draft.autoPost)
+        .map(({ notification, parsed: draft }) =>
+          createNotificationReview({
+            kind: draft.kind,
+            nativeId: notification.id,
+            notificationText: notification.text,
+            notificationTitle: notification.title,
+            receivedAt: notification.receivedAt,
+            sourceApp: notification.sourceApp,
+            transaction: draft.transaction,
+          }),
+        );
+      let debts = current.debts;
+      let savingsAccounts = current.savingsAccounts;
+      const postedTransactions = automaticTransactions.map((transaction) => {
+        debts = applyTransactionToDebts(debts, transaction);
+        const posted = postTransactionToBank(
+          savingsAccounts,
+          transaction,
+          current.debts.filter(isCreditCard).map((debt) => debt.linkedCategory),
+        );
+        savingsAccounts = posted.savingsAccounts;
+        return posted.transaction;
+      });
+      return registerTransactionCategories({
+        ...current,
+        debts,
+        notificationReviews: additions.length ? [...additions, ...current.notificationReviews] : current.notificationReviews,
+        processedNotificationIds: [...processedNativeIds, ...unprocessed.map(({ notification }) => notification.id)],
+        savingsAccounts,
+        transactions: postedTransactions.length ? [...postedTransactions, ...current.transactions] : current.transactions,
+      }, postedTransactions);
+    });
+  }
+
+  async function enableNotificationCapture() {
+    await openNotificationCaptureSettings();
+  }
 
   function addSavingsAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -342,7 +449,7 @@ export function App() {
     event.currentTarget.reset();
   }
 
-  function addTransaction(event: FormEvent<HTMLFormElement>) {
+  function addTransaction(event: FormEvent<HTMLFormElement>, monto: number) {
     event.preventDefault();
     const formElement = event.currentTarget;
     const form = new FormData(event.currentTarget);
@@ -360,15 +467,10 @@ export function App() {
         categoria,
         subcategoria,
         descripcion,
-        monto: toNumber(form.get("monto")),
+        monto,
       });
 
-      return {
-        ...current,
-        debts: applyTransactionToDebts(current.debts, transaction),
-        savingsAccounts: applyTransactionToSavingsAccounts(current.savingsAccounts, transaction, current.debts.filter(isCreditCard).map((debt) => debt.linkedCategory)),
-        transactions: [transaction, ...current.transactions],
-      };
+      return appendPostedTransaction(current, transaction, String(form.get("bankAccountId") || "") || undefined);
     });
 
     const keepFastFields = form.get("keepFastFields") === "on";
@@ -394,11 +496,45 @@ export function App() {
         descripcion: draft.descripcion,
         monto: draft.monto,
       });
+      return appendPostedTransaction(current, transaction);
+    });
+  }
+
+  function confirmNotificationReview(id: string, patch: Omit<Transaction, "id">) {
+    const review = state.notificationReviews.find((item) => item.id === id);
+    const categoria = normalizeLabel(patch.categoria);
+    const descripcion = normalizeLabel(patch.descripcion);
+    if (!review || !categoria || !descripcion || patch.monto <= 0) return;
+
+    const soleCreditCard = review.kind === "credit-card-purchase"
+      ? state.debts.filter(isCreditCard)[0]
+      : undefined;
+    const transaction = createTransaction({
+      ...patch,
+      categoria,
+      descripcion,
+      subcategoria: normalizeLabel(patch.subcategoria),
+      ...(soleCreditCard ? { creditCardDebtId: soleCreditCard.id } : {}),
+    });
+
+    setState((current) => {
+      if (!current.notificationReviews.some((item) => item.id === id)) return current;
+      return appendPostedTransaction({
+        ...current,
+        notificationReviews: current.notificationReviews.filter((item) => item.id !== id),
+        processedNotificationIds: Array.from(new Set([...(current.processedNotificationIds ?? []), review.nativeId])),
+      }, transaction);
+    });
+  }
+
+  function dismissNotificationReview(id: string) {
+    setState((current) => {
+      const review = current.notificationReviews.find((item) => item.id === id);
+      if (!review) return current;
       return {
         ...current,
-        debts: applyTransactionToDebts(current.debts, transaction),
-        savingsAccounts: applyTransactionToSavingsAccounts(current.savingsAccounts, transaction, current.debts.filter(isCreditCard).map((debt) => debt.linkedCategory)),
-        transactions: [transaction, ...current.transactions],
+        notificationReviews: current.notificationReviews.filter((item) => item.id !== id),
+        processedNotificationIds: Array.from(new Set([...(current.processedNotificationIds ?? []), review.nativeId])),
       };
     });
   }
@@ -419,67 +555,6 @@ export function App() {
       return { ...current, budgets };
     });
     event.currentTarget.reset();
-  }
-
-  function addCategory(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const name = normalizeLabel(form.get("name"));
-    if (!name) return;
-
-    setState((current) => {
-      const nextCategory = createCategory({
-        color: String(form.get("color") || "#D4AF37"),
-        name,
-        type: String(form.get("type") || "Gasto") as TransactionType,
-      });
-      const existingKey = categoryKey(nextCategory);
-      const categories = current.categories.some((category) => categoryKey(category) === existingKey)
-        ? current.categories.map((category) =>
-            categoryKey(category) === existingKey ? { ...category, ...nextCategory, id: category.id } : category,
-          )
-        : [...current.categories, nextCategory];
-
-      return { ...current, categories };
-    });
-    event.currentTarget.reset();
-  }
-
-  function addManagedCategory(name: string, type: TransactionType) {
-    const normalizedName = normalizeLabel(name);
-    if (!normalizedName) return;
-
-    setState((current) => {
-      const nextCategory = createCategory({
-        color: colorForTransactionType(type),
-        name: normalizedName,
-        type,
-      });
-      const existingKey = categoryKey(nextCategory);
-      if (current.categories.some((category) => categoryKey(category) === existingKey)) return current;
-
-      return { ...current, categories: [...current.categories, nextCategory] };
-    });
-  }
-
-  function addMissingCategories(missingCategories: CategoryUsage[]) {
-    if (!missingCategories.length) return;
-
-    setState((current) => {
-      const existingKeys = new Set(current.categories.map(categoryKey));
-      const categoriesToAdd = missingCategories
-        .filter((category) => !existingKeys.has(category.key))
-        .map((category) =>
-          createCategory({
-            color: colorForTransactionType(category.suggestedType),
-            name: category.name,
-            type: category.suggestedType,
-          }),
-        );
-
-      if (!categoriesToAdd.length) return current;
-      return { ...current, categories: [...current.categories, ...categoriesToAdd] };
-    });
   }
 
   function addRecurringPayment(event: FormEvent<HTMLFormElement>) {
@@ -544,11 +619,11 @@ export function App() {
     const alreadyExists = state.transactions.some((item) => transactionKey(item) === transactionKey(transaction));
     if (alreadyExists && !window.confirm("This debt payment already exists as a transaction for today. Post another copy?")) return;
 
-    setState((current) => ({
+    setState((current) => registerTransactionCategories({
       ...current,
       debts: current.debts.map((item) => (item.id === id ? applyDebtPayment(item) : item)),
       transactions: [transaction, ...current.transactions],
-    }));
+    }, [transaction]));
     setActiveSection("current");
     setCurrentSub("transactions");
   }
@@ -588,7 +663,7 @@ export function App() {
       return {
         ...current,
         debts: reverseTransactionFromDebts(current.debts, transaction),
-        savingsAccounts: reverseTransactionFromSavingsAccounts(current.savingsAccounts, transaction, current.debts.filter(isCreditCard).map((debt) => debt.linkedCategory)),
+        savingsAccounts: reverseTransactionFromSavingsAccounts(current.savingsAccounts, transaction),
         transactions: current.transactions.filter((item) => item.id !== id),
       };
     });
@@ -601,24 +676,10 @@ export function App() {
     }));
   }
 
-  function removeCategory(id: string) {
-    setState((current) => ({
-      ...current,
-      categories: current.categories.filter((category) => category.id !== id),
-    }));
-  }
-
   function updateBudget(id: string, patch: Partial<Budget>) {
     setState((current) => ({
       ...current,
       budgets: current.budgets.map((budget) => (budget.id === id ? { ...budget, ...patch } : budget)),
-    }));
-  }
-
-  function updateCategory(id: string, patch: Partial<Category>) {
-    setState((current) => ({
-      ...current,
-      categories: current.categories.map((category) => (category.id === id ? { ...category, ...patch } : category)),
     }));
   }
 
@@ -630,14 +691,17 @@ export function App() {
       const nextTransaction = { ...previousTransaction, ...patch };
       const revertedDebts = reverseTransactionFromDebts(current.debts, previousTransaction);
       const creditCardCategories = current.debts.filter(isCreditCard).map((debt) => debt.linkedCategory);
-      const revertedSavingsAccounts = reverseTransactionFromSavingsAccounts(current.savingsAccounts, previousTransaction, creditCardCategories);
+      const revertedSavingsAccounts = reverseTransactionFromSavingsAccounts(current.savingsAccounts, previousTransaction);
+      const posted = previousTransaction.bankBalanceImpact
+        ? postTransactionToBank(revertedSavingsAccounts, nextTransaction, creditCardCategories, previousTransaction.bankBalanceImpact.accountId)
+        : { transaction: nextTransaction, savingsAccounts: revertedSavingsAccounts };
 
-      return {
+      return registerTransactionCategories({
         ...current,
         debts: applyTransactionToDebts(revertedDebts, nextTransaction),
-        savingsAccounts: applyTransactionToSavingsAccounts(revertedSavingsAccounts, nextTransaction, creditCardCategories),
-        transactions: current.transactions.map((transaction) => (transaction.id === id ? nextTransaction : transaction)),
-      };
+        savingsAccounts: posted.savingsAccounts,
+        transactions: current.transactions.map((transaction) => (transaction.id === id ? posted.transaction : transaction)),
+      }, [posted.transaction]);
     });
   }
 
@@ -665,10 +729,10 @@ export function App() {
     const alreadyExists = state.transactions.some((item) => transactionKey(item) === transactionKey(transaction));
     if (alreadyExists && !window.confirm("This recurring item already exists as a transaction for today. Post another copy?")) return;
 
-    setState((current) => ({
+    setState((current) => transaction.gastoIngresoAhorro === "Ingreso" ? appendPostedTransaction(current, transaction) : registerTransactionCategories({
       ...current,
       transactions: [transaction, ...current.transactions],
-    }));
+    }, [transaction]));
     setActiveSection("current");
     setCurrentSub("transactions");
   }
@@ -703,16 +767,24 @@ export function App() {
     if (choice.outcome === "accepted") setIsStandalone(true);
   }
 
-  function exportBackup() {
+  async function exportBackup() {
     const exportedAt = new Date().toISOString();
     const payload = JSON.stringify({ exportedAt, version: 1, state }, null, 2);
-    const blob = new Blob([payload], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `money-manager-backup-${todayIso()}.json`;
-    link.click();
-    URL.revokeObjectURL(url);
+    const filename = `money-manager-backup-${todayIso()}.json`;
+    try {
+      const nativeSave = saveAndroidBackup(filename, payload);
+      if (nativeSave) {
+        if (!(await nativeSave).saved) {
+          setImportSummary("Backup save canceled.");
+          return;
+        }
+      } else {
+        downloadFile(filename, payload, "application/json");
+      }
+    } catch {
+      setImportSummary("The backup could not be saved.");
+      return;
+    }
     const nextMeta = { lastExportAt: exportedAt };
     setBackupMeta(nextMeta);
     saveBackupMeta(nextMeta);
@@ -840,7 +912,7 @@ export function App() {
           return true;
         });
 
-        setState((current) => ({ ...current, transactions: [...imported, ...current.transactions] }));
+        setState((current) => registerTransactionCategories({ ...current, transactions: [...imported, ...current.transactions] }, imported));
         setImportSummary(importMessage("transactions", imported.length, parsed.length - imported.length, body.length - parsed.length));
         return;
       }
@@ -938,7 +1010,11 @@ export function App() {
     try {
       const text = await file.text();
       const parsed = JSON.parse(text) as unknown;
-      const nextState = coerceFinanceState(parsed);
+      const nextState = parseFinanceBackup(parsed);
+      if (!nextState) {
+        setImportSummary("This file is not a valid PACO Money backup.");
+        return;
+      }
       const counts = financeRecordCounts(nextState);
       const message = `Restore this backup and replace current local data?\n\nBackup contains ${counts.transactions} transactions, ${counts.savingsAccounts} bank balances, ${counts.debts} debts, ${counts.budgets} budgets, ${counts.categories} categories, and ${counts.recurringPayments} recurring items.`;
       if (!window.confirm(message)) return;
@@ -964,13 +1040,13 @@ export function App() {
     <main className="app-shell">
       <header className="topbar">
         <nav className="tabs primary-tabs" aria-label="Primary">
-          <TabButton icon={<CalendarRange size={18} />} label="Past" tab="past" active={activeSection} onClick={setActiveSection} />
-          <TabButton icon={<LayoutDashboard size={18} />} label="Current Month" tab="current" active={activeSection} onClick={setActiveSection} />
-          <TabButton icon={<Forward size={18} />} label="Future" tab="future" active={activeSection} onClick={setActiveSection} />
+          <TabButton icon={<ArrowLeft size={22} />} iconOnly label="Past" tab="past" active={activeSection} onClick={setActiveSection} />
+          <TabButton icon={<ArrowDown size={22} />} iconOnly label="Current month" tab="current" active={activeSection} onClick={setActiveSection} />
+          <TabButton icon={<ArrowRight size={22} />} iconOnly label="Future" tab="future" active={activeSection} onClick={setActiveSection} />
         </nav>
         <nav className="tabs settings-tab" aria-label="Settings">
           <TabButton
-            icon={<Settings size={18} />}
+            icon={<img alt="" className="pacolin-settings" src="pacolin.png" />}
             iconOnly
             label="Settings"
             tab="settings"
@@ -989,7 +1065,6 @@ export function App() {
               <TabButton icon={<LayoutDashboard size={16} />} label="Overview" phoneIconOnly tab="overview" active={currentSub} onClick={setCurrentSub} />
               <TabButton icon={<Plus size={18} />} label="Transactions" phoneIconOnly tab="transactions" active={currentSub} onClick={setCurrentSub} />
               <TabButton icon={<BarChart3 size={16} />} label="Budgets" phoneIconOnly tab="budgets" active={currentSub} onClick={setCurrentSub} />
-              <TabButton icon={<Tags size={16} />} label="Categories" phoneIconOnly tab="categories" active={currentSub} onClick={setCurrentSub} />
             </nav>
             {currentSub === "overview" && (
               <Dashboard
@@ -1005,8 +1080,13 @@ export function App() {
             )}
             {currentSub === "transactions" && (
               <TransactionsView
+                notificationReviews={state.notificationReviews}
+                accounts={state.savingsAccounts}
                 transactions={state.transactions}
                 onAdd={addTransaction}
+                onConfirmNotification={confirmNotificationReview}
+                onDismissNotification={dismissNotificationReview}
+                onRefreshNotifications={refreshNotificationCapture}
                 onVoiceAdd={addVoiceTransaction}
                 onRemove={removeTransaction}
                 onUpdate={updateTransaction}
@@ -1023,19 +1103,12 @@ export function App() {
                 suggestions={suggestions}
               />
             )}
-            {currentSub === "categories" && (
-              <CategoriesView
-                categories={state.categories}
-                categoryUsage={categoryUsage}
-                onAdd={addCategory}
-                onAddAllMissing={addMissingCategories}
-                onAddMissing={addManagedCategory}
-                onRemove={removeCategory}
-                onUpdate={updateCategory}
-              />
-            )}
           </>
         )}
+
+      <div hidden={activeSection !== "current" || currentSub !== "budgets"}>
+        <BudgetCoach state={state} day={localDay} cardCategories={creditCardCategories} />
+      </div>
 
       {activeSection === "past" && (
         <ReportsView
@@ -1111,6 +1184,9 @@ export function App() {
                 isOnline={isOnline}
                 isStandalone={isStandalone}
                 onInstall={installApp}
+                onOpenNotificationSettings={enableNotificationCapture}
+                onRefreshNotificationCapture={refreshNotificationCapture}
+                notificationCaptureActive={notificationCaptureActive}
                 serviceWorkerReady={serviceWorkerReady}
               />
             )}
@@ -1422,25 +1498,19 @@ function Welcome({ onNavigate }: { onNavigate: NavigateFn }) {
         <div className="welcome-badge">
           <Sparkles size={20} />
         </div>
-        <h2>Welcome to Money Manager</h2>
-        <p>
-          Track your savings, debts, and monthly cash flow — everything stays local on this device. Start with one of
-          these:
-        </p>
+        <h2>PACO Money</h2>
         <div className="welcome-actions">
           <button className="welcome-action primary" onClick={() => onNavigate("settings", "backup")} type="button">
             <Upload size={18} />
             <span>
               <strong>Import my data</strong>
-              <small>Bring in a CSV or a JSON backup</small>
             </span>
             <ArrowRight size={16} />
           </button>
           <button className="welcome-action" onClick={() => onNavigate("settings", "savings")} type="button">
             <Landmark size={18} />
             <span>
-              <strong>Add a savings bank</strong>
-              <small>Record where your money is saved</small>
+              <strong>Add a bank</strong>
             </span>
             <ArrowRight size={16} />
           </button>
@@ -1448,14 +1518,10 @@ function Welcome({ onNavigate }: { onNavigate: NavigateFn }) {
             <ReceiptText size={18} />
             <span>
               <strong>Add a transaction</strong>
-              <small>Log an income, expense, or saving</small>
             </span>
             <ArrowRight size={16} />
           </button>
         </div>
-        <p className="welcome-hint">
-          Just exploring? Load sample data from <strong>Settings → Backup</strong> to see the app with numbers in it.
-        </p>
       </section>
     </div>
   );
@@ -1520,115 +1586,6 @@ function BudgetsView({
   );
 }
 
-function CategoriesView({
-  categories,
-  categoryUsage,
-  onAdd,
-  onAddAllMissing,
-  onAddMissing,
-  onRemove,
-  onUpdate,
-}: {
-  categories: Category[];
-  categoryUsage: CategoryUsage[];
-  onAdd: (event: FormEvent<HTMLFormElement>) => void;
-  onAddAllMissing: (categories: CategoryUsage[]) => void;
-  onAddMissing: (name: string, type: TransactionType) => void;
-  onRemove: (id: string) => void;
-  onUpdate: (id: string, patch: Partial<Category>) => void;
-}) {
-  const missingCategories = categoryUsage.filter((category) => !category.managed);
-  const managedUsedCount = categoryUsage.filter((category) => category.managed).length;
-
-  return (
-    <div className="stack">
-      <Header eyebrow={null} title="Categories" subtitle="The official category list for transactions, budgets, reports, and cards." />
-      <form className="entry-form category-form" onSubmit={onAdd}>
-        <label>
-          Name
-          <input name="name" placeholder="Personal" required />
-        </label>
-        <label>
-          Type
-          <select name="type">
-            {transactionTypes.map((type) => (
-              <option key={type}>{type}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Color
-          <span className="color-field">
-            <input aria-label="Category color" className="color-input" defaultValue="#D4AF37" name="color" type="color" />
-          </span>
-        </label>
-        <button className="primary-button" type="submit">
-          <Plus size={18} />
-          Save category
-        </button>
-      </form>
-
-      <section className="panel category-cleanup">
-        <div className="panel-title">
-          <Tags size={18} />
-          <h3>Used categories</h3>
-        </div>
-        <div className="metric-grid compact-metrics">
-          <Metric label="Managed" value={categories.length.toString()} tone="positive" />
-          <Metric label="Used" value={categoryUsage.length.toString()} tone="neutral" />
-          <Metric label="Matched" value={managedUsedCount.toString()} tone="positive" />
-          <Metric label="Missing" value={missingCategories.length.toString()} tone={missingCategories.length ? "negative" : "positive"} />
-        </div>
-        {missingCategories.length ? (
-          <>
-            <div className="panel-actions">
-              <button className="secondary-button" onClick={() => onAddAllMissing(missingCategories)} type="button">
-                <Plus size={18} />
-                Add all missing
-              </button>
-            </div>
-            <div className="category-usage-list">
-              {missingCategories.map((category) => (
-                <article className="category-usage-item" key={category.key}>
-                  <div>
-                    <strong>{category.name}</strong>
-                    <span>{categoryUsageText(category)}</span>
-                  </div>
-                  <em>{category.suggestedType}</em>
-                  <button
-                    className="secondary-button compact-action"
-                    onClick={() => onAddMissing(category.name, category.suggestedType)}
-                    type="button"
-                  >
-                    Add
-                  </button>
-                </article>
-              ))}
-            </div>
-          </>
-        ) : (
-          <div className="empty-state">
-            {categoryUsage.length ? "All used categories are managed." : "Add transactions to see category usage here."}
-          </div>
-        )}
-      </section>
-
-      <CategoriesTable categories={categories} onRemove={onRemove} onUpdate={onUpdate} />
-    </div>
-  );
-}
-
-function categoryUsageText(category: CategoryUsage) {
-  return [
-    category.transactionCount ? `${category.transactionCount} transaction${category.transactionCount === 1 ? "" : "s"}` : "",
-    category.budgetCount ? `${category.budgetCount} budget${category.budgetCount === 1 ? "" : "s"}` : "",
-    category.recurringCount ? `${category.recurringCount} recurring` : "",
-    category.creditCardCount ? `${category.creditCardCount} card${category.creditCardCount === 1 ? "" : "s"}` : "",
-  ]
-    .filter(Boolean)
-    .join(" / ");
-}
-
 function formatPayoffMonths(months: number | null) {
   if (months == null) return "Set payment";
   if (months === 0) return "Paid";
@@ -1655,6 +1612,7 @@ function financeRecordCounts(state: FinanceState) {
     budgets: state.budgets.length,
     categories: state.categories.length,
     debts: state.debts.length,
+    notificationReviews: state.notificationReviews.length,
     recurringPayments: state.recurringPayments.length,
     savingsAccounts: state.savingsAccounts.length,
     transactions: state.transactions.length,
@@ -1948,16 +1906,104 @@ function VoiceTransactionEntry({
   );
 }
 
+function NotificationReviewQueue({
+  onConfirm,
+  onDismiss,
+  onRefresh,
+  reviews,
+}: {
+  onConfirm: (id: string, patch: Omit<Transaction, "id">) => void;
+  onDismiss: (id: string) => void;
+  onRefresh: () => Promise<void>;
+  reviews: NotificationReview[];
+}) {
+  if (!reviews.length) {
+    return (
+      <section className="panel action-panel">
+        <div className="panel-title">
+          <ReceiptText size={18} />
+          <h3>Notification review</h3>
+        </div>
+        <p className="panel-copy">No Lulo transactions are waiting for review.</p>
+        {isNativeNotificationCaptureAvailable() ? <button className="secondary-button" onClick={() => void onRefresh()} type="button">Check for notifications</button> : null}
+      </section>
+    );
+  }
+
+  return (
+    <section className="stack compact-stack">
+      <Header title="Review notifications" subtitle="Confirm only the Lulo transactions you want to add." />
+      {reviews.map((review) => (
+        <section className="panel" key={review.id}>
+          <div className="panel-title">
+            <ReceiptText size={18} />
+            <h3>{review.sourceApp}</h3>
+          </div>
+          <p className="panel-copy">{review.notificationTitle}</p>
+          <p className="panel-copy">{review.notificationText}</p>
+          <form
+            className="entry-form transaction-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const form = new FormData(event.currentTarget);
+              onConfirm(review.id, {
+                fecha: String(form.get("fecha") || todayIso()),
+                gastoIngresoAhorro: String(form.get("tipo") || review.transaction.gastoIngresoAhorro) as TransactionType,
+                categoria: normalizeLabel(form.get("categoria")),
+                subcategoria: normalizeLabel(form.get("subcategoria")),
+                descripcion: normalizeLabel(form.get("descripcion")),
+                monto: toNumber(form.get("monto")),
+              });
+            }}
+          >
+            <label>Fecha<input defaultValue={review.transaction.fecha} name="fecha" required type="date" /></label>
+            <label>Gasto/Ingreso<select defaultValue={review.transaction.gastoIngresoAhorro} name="tipo">{transactionEntryTypes.map((type) => <option key={type}>{type}</option>)}</select></label>
+            <label>Categoria<input name="categoria" placeholder="Choose during review" required /></label>
+            <label>Subcategoria<input name="subcategoria" placeholder="Optional" /></label>
+            <label>Descripcion<input name="descripcion" placeholder="Add your description" required /></label>
+            <label>Monto<input defaultValue={review.transaction.monto} inputMode="decimal" name="monto" required /></label>
+            <div className="button-row wide">
+              <button className="primary-button" type="submit"><CheckCircle2 size={18} />Confirm transaction</button>
+              <button className="secondary-button" onClick={() => onDismiss(review.id)} type="button"><Trash2 size={18} />Dismiss</button>
+            </div>
+          </form>
+        </section>
+      ))}
+    </section>
+  );
+}
+
+function appendPostedTransaction(state: FinanceState, transaction: Transaction, bankAccountId?: string) {
+  const cardCategories = state.debts.filter(isCreditCard).map((debt) => debt.linkedCategory);
+  const posted = postTransactionToBank(state.savingsAccounts, transaction, cardCategories, bankAccountId);
+  return registerTransactionCategories({
+    ...state,
+    debts: applyTransactionToDebts(state.debts, posted.transaction),
+    savingsAccounts: posted.savingsAccounts,
+    transactions: [posted.transaction, ...state.transactions],
+  }, [posted.transaction]);
+}
+
 function TransactionsView({
+  accounts,
   onAdd,
+  onConfirmNotification,
+  onDismissNotification,
+  onRefreshNotifications,
   onVoiceAdd,
+  notificationReviews,
   onRemove,
   onUpdate,
   suggestions,
   transactions,
 }: {
-  onAdd: (event: FormEvent<HTMLFormElement>) => void;
+  accounts: SavingsAccount[];
+  onAdd: (event: FormEvent<HTMLFormElement>, amount: number) => void;
+  onConfirmNotification: (id: string, patch: Omit<Transaction, "id">) => void;
+  onDismissNotification: (id: string) => void;
+  onRefreshNotifications: () => Promise<void>;
   onVoiceAdd: (draft: VoiceTransactionDraft) => void;
+  notificationReviews: NotificationReview[];
   onRemove: (id: string) => void;
   onUpdate: (id: string, patch: Partial<Transaction>) => void;
   suggestions: {
@@ -1992,8 +2038,37 @@ function TransactionsView({
 
   return (
     <div className="stack">
+      <NotificationReviewQueue
+        onConfirm={onConfirmNotification}
+        onDismiss={onDismissNotification}
+        onRefresh={onRefreshNotifications}
+        reviews={notificationReviews}
+      />
       <VoiceTransactionEntry onKeep={onVoiceAdd} suggestions={suggestions} />
-      <form className="entry-form transaction-form" onSubmit={onAdd}>
+      <form className="entry-form transaction-form" onSubmit={(event) => {
+        event.preventDefault();
+        const amountInput = event.currentTarget.elements.namedItem("monto");
+        if (!(amountInput instanceof HTMLInputElement)) return;
+        const amount = parseTransactionAmount(amountInput.value);
+        if (amount === null) {
+          amountInput.setCustomValidity(transactionAmountError);
+          amountInput.reportValidity();
+          return;
+        }
+        const data = new FormData(event.currentTarget);
+        const bank = event.currentTarget.elements.namedItem("bankAccountId");
+        const category = normalizeLabel(data.get("categoria")).toLowerCase();
+        if (data.get("tipo") === "Ingreso" && bank instanceof HTMLSelectElement && !bank.value &&
+          !accounts.some((account) => normalizeLabel(account.bankName).toLowerCase() === category)) {
+          bank.setCustomValidity("Choose the bank account that received this income.");
+          bank.reportValidity();
+          return;
+        }
+        onAdd(event, amount);
+      }} onChange={(event) => {
+        const bank = event.currentTarget.elements.namedItem("bankAccountId");
+        if (bank instanceof HTMLSelectElement) bank.setCustomValidity("");
+      }}>
         <label>
           Fecha
           <input defaultValue={todayIso()} name="fecha" type="date" required />
@@ -2020,8 +2095,17 @@ function TransactionsView({
         </label>
         <label>
           Monto
-          <input name="monto" inputMode="decimal" placeholder="25000" required />
+          <input name="monto" inputMode="decimal" placeholder="25000" required onInput={(event) => event.currentTarget.setCustomValidity("")} />
         </label>
+        {accounts.length > 1 ? (
+          <label>
+            Bank account
+            <select defaultValue="" name="bankAccountId">
+              <option value="">Automatic</option>
+              {accounts.map((account) => <option key={account.id} value={account.id}>{account.bankName}</option>)}
+            </select>
+          </label>
+        ) : null}
         <label className="checkbox-label transaction-keep">
           <input defaultChecked name="keepFastFields" type="checkbox" />
           Keep date, type, category
@@ -2078,7 +2162,9 @@ function TransactionsView({
               <label>
                 Category
                 <input
-                  list="category-options"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  spellCheck={false}
                   onChange={(event) => setHistoryCategory(event.currentTarget.value)}
                   placeholder="TC"
                   value={historyCategory}
@@ -2087,7 +2173,9 @@ function TransactionsView({
               <label>
                 Subcategory
                 <input
-                  list="subcategory-options"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  spellCheck={false}
                   onChange={(event) => setHistorySubcategory(event.currentTarget.value)}
                   placeholder="Personal"
                   value={historySubcategory}
@@ -2339,7 +2427,7 @@ function FutureView({
 
       <section className="panel">
         <div className="panel-title">
-          <Forward size={18} />
+          <ArrowRight size={18} />
           <h3>Projection by month</h3>
         </div>
         <ForecastProjectionTable projection={forecast.monthlyProjection} />
@@ -2356,7 +2444,7 @@ function HealthView({ issues, onNavigate, state }: { issues: HealthIssue[]; onNa
   const issueTarget = (issue: HealthIssue): [Section, CurrentSub | SettingsSub] => {
     if (issue.id.startsWith("transaction-")) return ["current", "transactions"];
     if (issue.id.startsWith("budget-")) return ["current", "budgets"];
-    if (issue.id.startsWith("category-")) return ["current", "categories"];
+    if (issue.id.startsWith("category-")) return ["settings", "health"];
     if (issue.id.startsWith("saving-")) return ["settings", "savings"];
     if (issue.id.startsWith("debt-")) return ["settings", "debts"];
     if (issue.id.startsWith("recurring-")) return ["future", "overview"];
@@ -2408,12 +2496,18 @@ function InstallView({
   isOnline,
   isStandalone,
   onInstall,
+  onOpenNotificationSettings,
+  onRefreshNotificationCapture,
+  notificationCaptureActive,
   serviceWorkerReady,
 }: {
   canInstall: boolean;
   isOnline: boolean;
   isStandalone: boolean;
   onInstall: () => Promise<void>;
+  onOpenNotificationSettings: () => Promise<void>;
+  onRefreshNotificationCapture: () => Promise<void>;
+  notificationCaptureActive: boolean;
   serviceWorkerReady: boolean;
 }) {
   return (
@@ -2442,6 +2536,28 @@ function InstallView({
             {isStandalone ? "Installed" : "Install from browser menu"}
           </button>
         )}
+      </section>
+      <section className="panel action-panel">
+        <div className="panel-title">
+          <ReceiptText size={18} />
+          <h3>Lulo notification capture</h3>
+        </div>
+        <p className="panel-copy">
+          {isNativeNotificationCaptureAvailable()
+            ? notificationCaptureActive
+              ? "Active. PACO Money keeps only approved Lulo transaction notifications for review."
+              : "Turn on Android notification access to capture approved Lulo transactions for review."
+            : "Available in the installed Android app only."}
+        </p>
+        {isNativeNotificationCaptureAvailable() ? (
+          <div className="button-row">
+            <button className="primary-button" onClick={() => void onOpenNotificationSettings()} type="button">
+              <Smartphone size={18} />
+              {notificationCaptureActive ? "Manage access" : "Allow notification access"}
+            </button>
+            <button className="secondary-button" onClick={() => void onRefreshNotificationCapture()} type="button">Refresh status</button>
+          </div>
+        ) : null}
       </section>
     </div>
   );
@@ -2600,12 +2716,11 @@ function Datalist({ id, options }: { id: string; options: string[] }) {
   );
 }
 
-function Header({ eyebrow = null, subtitle, title }: { eyebrow?: string | null; subtitle?: string; title: string }) {
+function Header({ eyebrow = null, title }: { eyebrow?: string | null; subtitle?: string; title: string }) {
   return (
     <header className="section-header">
       {eyebrow ? <p className="eyebrow">{eyebrow}</p> : null}
       <h2>{title}</h2>
-      {subtitle ? <p>{subtitle}</p> : null}
     </header>
   );
 }
@@ -2687,69 +2802,6 @@ function BudgetsTable({
             </td>
             <td>
               <IconButton label="Delete budget" onClick={() => onRemove(budget.id)} />
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </DataTable>
-  );
-}
-
-function CategoriesTable({
-  categories,
-  onRemove,
-  onUpdate,
-}: {
-  categories: Category[];
-  onRemove: (id: string) => void;
-  onUpdate: (id: string, patch: Partial<Category>) => void;
-}) {
-  if (!categories.length) return <EmptyTable message="No categories yet." />;
-  return (
-    <DataTable>
-      <thead>
-        <tr>
-          <th>Color</th>
-          <th>Name</th>
-          <th>Type</th>
-          <th aria-label="Actions" />
-        </tr>
-      </thead>
-      <tbody>
-        {categories.map((category) => (
-          <tr key={category.id}>
-            <td>
-              <span className="color-cell">
-                <span className="color-swatch" style={{ backgroundColor: category.color }} />
-                <input
-                  aria-label={`${category.name} color`}
-                  className="color-input table-color-input"
-                  defaultValue={category.color}
-                  onChange={(event) => onUpdate(category.id, { color: event.currentTarget.value })}
-                  type="color"
-                />
-              </span>
-            </td>
-            <td>
-              <input
-                className="table-input"
-                defaultValue={category.name}
-                onBlur={(event) => onUpdate(category.id, { name: normalizeLabel(event.currentTarget.value) || category.name })}
-              />
-            </td>
-            <td>
-              <select
-                className="table-input"
-                defaultValue={category.type}
-                onChange={(event) => onUpdate(category.id, { type: event.currentTarget.value as TransactionType })}
-              >
-                {transactionTypes.map((type) => (
-                  <option key={type}>{type}</option>
-                ))}
-              </select>
-            </td>
-            <td>
-              <IconButton label="Delete category" onClick={() => onRemove(category.id)} />
             </td>
           </tr>
         ))}
@@ -2936,8 +2988,12 @@ function TransactionsTable({
             </td>
             <td>
               <input
+                aria-label="Transaction category"
+                autoComplete="off"
+                autoCorrect="off"
                 className="table-input"
                 defaultValue={transaction.categoria}
+                spellCheck={false}
                 onBlur={(event) =>
                   onUpdate(transaction.id, { categoria: normalizeLabel(event.currentTarget.value) || transaction.categoria })
                 }
@@ -2960,11 +3016,9 @@ function TransactionsTable({
               />
             </td>
             <td>
-              <input
-                className="table-input number"
-                defaultValue={transaction.monto}
-                inputMode="decimal"
-                onBlur={(event) => onUpdate(transaction.id, { monto: toNumber(event.currentTarget.value) })}
+              <EditableTransactionAmount
+                amount={transaction.monto}
+                onSave={(monto) => onUpdate(transaction.id, { monto })}
               />
             </td>
             <td>
@@ -2974,6 +3028,27 @@ function TransactionsTable({
         ))}
       </tbody>
     </DataTable>
+  );
+}
+
+function EditableTransactionAmount({ amount, onSave }: { amount: number; onSave: (amount: number) => void }) {
+  const [invalid, setInvalid] = useState(false);
+  return (
+    <>
+      <input
+        aria-invalid={invalid || undefined}
+        aria-label="Transaction amount"
+        className="table-input number transaction-amount-input"
+        defaultValue={amount}
+        inputMode="decimal"
+        onBlur={(event) => {
+          const value = parseTransactionAmount(event.currentTarget.value);
+          setInvalid(value === null);
+          if (value !== null && value !== amount) onSave(value);
+        }}
+      />
+      {invalid ? <small role="alert">{transactionAmountError}</small> : null}
+    </>
   );
 }
 

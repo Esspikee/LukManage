@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: paco-money-coach
+    runtime: node
+    plan: free
+    buildCommand: node --check server/coach.mjs
+    startCommand: node server/coach.mjs
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "24.x"
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
+      - key: COACH_HOST
+        value: "0.0.0.0"
+      - key: COACH_ORIGINS
+        value: "https://localhost"
+      - key: COACH_ACCESS_CODE
+        generateValue: true
+      - key: OPENAI_API_KEY
+        sync: false

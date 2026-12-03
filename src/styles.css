@@ -1,20 +1,20 @@
 :root {
-  --bg: #171721;
-  --surface: #2d2d32;
-  --surface-2: #202027;
-  --elevated: #34343b;
-  --line: rgb(255 255 255 / 0.08);
-  --line-2: rgb(255 255 255 / 0.14);
-  --accent: #ffc212;
-  --accent-weak: rgb(255 194 18 / 0.12);
-  --accent-line: rgb(255 194 18 / 0.5);
-  --ink: #171721;
-  --text: #f0f0f3;
-  --muted: #9a9aa5;
-  --faint: #6b6b76;
-  --positive: #57b981;
-  --negative: #e26d63;
-  --info: #7aa2e3;
+  --bg: #071222;
+  --surface: #112642;
+  --surface-2: #0c1b31;
+  --elevated: #173152;
+  --line: rgb(221 235 255 / 0.11);
+  --line-2: rgb(221 235 255 / 0.2);
+  --accent: #c9fb3c;
+  --accent-weak: rgb(201 251 60 / 0.12);
+  --accent-line: rgb(201 251 60 / 0.5);
+  --ink: #11200a;
+  --text: #f6f8ff;
+  --muted: #a6b8d3;
+  --faint: #7183a0;
+  --positive: #69e3b7;
+  --negative: #ff857c;
+  --info: #80adff;
 
   color: var(--text);
   background: var(--bg);
@@ -22,6 +22,11 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+
+  /* Capacitor injects --safe-area-inset-* on Android. Browsers that expose
+     standard safe-area env values use those as the fallback. */
+  --safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
 }
 
 * {
@@ -59,10 +64,12 @@ select {
 .topbar {
   display: flex;
   align-items: center;
-  gap: 22px;
-  padding: 14px 28px;
+  justify-content: center;
+  gap: 6px;
+  padding: max(14px, calc(var(--safe-top) + 8px)) 28px 14px;
   border-bottom: 1px solid var(--line);
-  background: #1b1b24;
+  background: rgb(12 27 49 / 0.94);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
 }
 
 .eyebrow {
@@ -80,14 +87,14 @@ select {
 }
 
 .settings-tab {
-  margin-left: auto;
+  margin-left: 0;
 }
 
 .tab.icon-only {
   width: 44px;
   min-width: 44px;
   justify-content: center;
-  padding: 10px;
+  padding: 4px;
 }
 
 .tab.icon-only .tab-badge {
@@ -118,7 +125,7 @@ select {
 .tab {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-height: 44px;
   padding: 10px 14px;
   border: 1px solid transparent;
@@ -134,8 +141,26 @@ select {
 }
 
 .tab.active {
-  color: var(--accent);
-  background: var(--accent-weak);
+  color: var(--ink);
+  background: var(--accent);
+  box-shadow: 0 4px 14px rgb(201 251 60 / 0.16);
+}
+
+.pacolin-settings {
+  display: block;
+  width: 34px;
+  height: 34px;
+  border: 1px solid rgb(255 255 255 / 0.6);
+  border-radius: 50%;
+  background: #fff;
+  object-fit: cover;
+  object-position: center 43%;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.24);
+}
+
+.tab.icon-only.active .pacolin-settings {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .tab-badge {
@@ -160,8 +185,8 @@ select {
   margin-bottom: 24px;
   padding: 6px;
   border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
+  border-radius: 12px;
+  background: rgb(17 38 66 / 0.72);
 }
 
 .subnav .tab {
@@ -171,7 +196,7 @@ select {
 
 .content {
   padding: 32px;
-  padding-bottom: max(32px, env(safe-area-inset-bottom));
+  padding-bottom: max(32px, var(--safe-bottom));
   overflow: auto;
 }
 
@@ -234,11 +259,6 @@ select {
   letter-spacing: -0.01em;
 }
 
-.section-header p:last-child {
-  margin: 6px 0 0;
-  color: var(--muted);
-}
-
 .section-subtitle {
   display: flex;
   align-items: baseline;
@@ -275,8 +295,9 @@ select {
   gap: 0;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
+  border-radius: 16px;
+  background: linear-gradient(145deg, rgb(20 47 80 / 0.96), var(--surface));
+  box-shadow: 0 14px 30px rgb(0 0 0 / 0.12);
 }
 
 .dashboard-summary .metric {
@@ -396,7 +417,7 @@ select {
 .transaction-list-panel,
 .welcome-panel {
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 14px;
   background: var(--surface);
 }
 
@@ -454,7 +475,16 @@ select {
 }
 
 .history-dialog .table-wrap {
+  grid-row: 2;
+  min-width: 0;
+  min-height: 0;
   overflow: auto;
+}
+
+.history-dialog .table-shell {
+  min-width: 0;
+  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr);
 }
 
 .history-header {
@@ -569,6 +599,7 @@ select {
   gap: 10px;
   min-height: 104px;
   padding: 18px;
+  background: linear-gradient(145deg, var(--elevated), var(--surface));
 }
 
 .metric span {
@@ -599,6 +630,7 @@ select {
 .panel {
   min-width: 0;
   padding: 18px;
+  box-shadow: 0 12px 28px rgb(0 0 0 / 0.08);
 }
 
 .voice-entry {
@@ -643,7 +675,7 @@ select {
 }
 
 .panel-title svg {
-  color: var(--muted);
+  color: var(--accent);
 }
 
 .panel-title h3 {
@@ -1095,10 +1127,11 @@ select:focus {
 .primary-button {
   color: var(--ink);
   background: var(--accent);
+  box-shadow: 0 5px 16px rgb(201 251 60 / 0.16);
 }
 
 .primary-button:hover {
-  background: #ffcb3b;
+  background: #d5ff62;
 }
 
 .secondary-button,
@@ -1294,6 +1327,35 @@ select:focus {
 
 /* ---- Tables --------------------------------------------------------------- */
 
+.coach-facts {
+  display: grid;
+  gap: 10px;
+}
+
+.coach-facts div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.coach-facts dd {
+  flex-shrink: 0;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.budget-coach li small {
+  display: block;
+  color: var(--muted);
+  margin: 4px 0 12px;
+}
+
+.budget-coach details label {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+
 .table-shell {
   display: grid;
   gap: 6px;
@@ -1367,6 +1429,13 @@ tr:last-child td {
 .table-input.number {
   max-width: 140px;
   text-align: right;
+}
+
+.table-input.transaction-amount-input {
+  width: 152px;
+  min-width: 152px;
+  max-width: none;
+  font-variant-numeric: tabular-nums;
 }
 
 .table-input.description {
@@ -1500,21 +1569,17 @@ tr:last-child td {
     z-index: 2;
     flex-wrap: nowrap;
     gap: 10px 16px;
-    padding: 14px 18px;
-  }
-
-  .settings-tab {
-    margin-left: auto;
+    padding: max(14px, calc(var(--safe-top) + 8px)) 18px 14px;
   }
 
   .primary-tabs {
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     width: auto;
   }
 
   .content {
     padding: 22px;
-    padding-bottom: max(22px, env(safe-area-inset-bottom));
+    padding-bottom: max(22px, var(--safe-bottom));
   }
 
   .metric-grid,
@@ -1538,7 +1603,7 @@ tr:last-child td {
   }
 
   .subnav.current-subnav {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .subnav .tab.phone-icon-only {
@@ -1563,7 +1628,7 @@ tr:last-child td {
 @media (max-width: 640px) {
   .topbar {
     gap: 10px;
-    padding: 12px 14px;
+    padding: max(12px, calc(var(--safe-top) + 8px)) 14px 12px;
   }
 
   .primary-tabs {
@@ -1598,7 +1663,7 @@ tr:last-child td {
   }
 
   .subnav.current-subnav {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .subnav .tab.phone-icon-only {
@@ -1613,7 +1678,7 @@ tr:last-child td {
 
   .content {
     padding: 16px;
-    padding-bottom: max(18px, env(safe-area-inset-bottom));
+    padding-bottom: max(18px, var(--safe-bottom));
   }
 
   .section-header h2 {
@@ -1655,6 +1720,7 @@ tr:last-child td {
   .report-controls,
   .transaction-list-panel,
   .history-dialog {
+    display: block;
     padding: 16px;
   }
 
@@ -1675,6 +1741,33 @@ tr:last-child td {
   .history-dialog {
     width: 100%;
     max-height: calc(100vh - 20px);
+    max-height: calc(100dvh - 20px);
+    min-width: 0;
+    overflow-y: auto;
+  }
+
+  .history-dialog .table-shell {
+    display: block;
+  }
+
+  .history-dialog .history-header,
+  .history-dialog .transaction-search {
+    margin-bottom: 14px;
+  }
+
+  .history-dialog th:first-child,
+  .history-dialog td:first-child {
+    position: static;
+    box-shadow: none;
+  }
+
+  .history-dialog .transaction-search {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .history-dialog .date-search {
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .transaction-search,

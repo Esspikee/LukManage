@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- The local Android SDK path is machine-specific and intentionally kept in
+         local.properties. Android's lint parser flags a valid Windows SDK path
+         after Java property escaping has already been resolved. -->
+    <issue id="PropertyEscape" severity="ignore" />
+</lint>
