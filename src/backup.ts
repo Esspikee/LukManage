@@ -3,10 +3,15 @@ import { coerceFinanceState, isRecord } from "./finance";
 
 const backupFile = registerPlugin<{
   saveJson(options: { filename: string; contents: string }): Promise<{ saved: boolean }>;
+  saveMarkdown(options: { filename: string; contents: string }): Promise<{ saved: boolean }>;
 }>("BackupFile");
 
 export function saveAndroidBackup(filename: string, contents: string) {
   return Capacitor.getPlatform() === "android" ? backupFile.saveJson({ filename, contents }) : null;
+}
+
+export function saveAndroidMarkdown(filename: string, contents: string) {
+  return Capacitor.getPlatform() === "android" ? backupFile.saveMarkdown({ filename, contents }) : null;
 }
 
 type RecordValidator = (value: unknown) => boolean;

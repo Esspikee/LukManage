@@ -204,32 +204,17 @@ PACO Money posts these Lulo notifications using the notification amount and date
 
 PACO Money tracks native notification IDs to avoid reposting the same notification.
 
-### Personal Budget Coach
+### Personal Budget Review
 
-Open **Current Month → Budgets → Personal Budget Coach** for an offline budget
-summary. **Get recommendations** sends the facts shown in that summary to
-an authenticated coach endpoint and displays its findings and actions in the app.
-Transaction descriptions are excluded unless explicitly selected.
+Open **Current Month → Budgets → Personal Budget Review**, choose a month, and
+select **Download Markdown report**. PACO generates the report offline using the
+configured Personal budget and the selected month's transactions. It includes a
+budget summary, spending groups, a comparison with the corresponding day last
+month when available, and a count of notifications awaiting review. Transaction
+descriptions are optional.
 
-The coach server is a standalone Node service. Run `pnpm test:coach` for
-the API contract tests. For local testing, set `COACH_SAMPLE_MODE=1` and
-`COACH_ACCESS_CODE` to a test-only code of at least 24 characters, then run
-`pnpm coach:serve`. The server listens on port 8787 by default.
-
-For a hosted deployment, run `node server/coach.mjs` with Node 22 or newer,
-`COACH_HOST=0.0.0.0`, and the host-provided `PORT`. Use `/health` as the
-host health check. Set `COACH_ACCESS_CODE` to a randomly generated code and
-`OPENAI_API_KEY` in the host's secret settings. Leave sample mode off. The
-Android app uses `https://localhost` as its origin. Add trusted browser
-origins explicitly with `COACH_ORIGINS` only if also using the browser app.
-Use an HTTPS URL ending in `/coach` and enter the coach access code in the
-app. Set `VITE_BUDGET_COACH_URL` at build time to prefill the public endpoint
-if desired. Never place API keys or access codes in Vite build variables.
-
-For Render, connect the repository and choose the root `render.yaml` Blueprint.
-Enter `OPENAI_API_KEY` in Render when prompted. Render generates a separate
-`COACH_ACCESS_CODE`. Enter that code and the service's HTTPS URL ending in
-`/coach` in the Android app's **Coach connection** settings.
+Attach the `.md` file to a dedicated ChatGPT chat or project to get recommendations.
+The export includes a review prompt and requires no API key or hosted coach.
 
 When a reviewed, imported, or manually entered transaction uses a new category,
 PACO Money registers that category automatically for reports and budgets. There

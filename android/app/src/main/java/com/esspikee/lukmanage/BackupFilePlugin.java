@@ -22,14 +22,23 @@ import java.nio.charset.StandardCharsets;
 public class BackupFilePlugin extends Plugin {
     @PluginMethod
     public void saveJson(PluginCall call) {
+        saveDocument(call, "application/json");
+    }
+
+    @PluginMethod
+    public void saveMarkdown(PluginCall call) {
+        saveDocument(call, "text/markdown");
+    }
+
+    private void saveDocument(PluginCall call, String mimeType) {
         String filename = call.getString("filename");
         if (filename == null || call.getString("contents") == null) {
-            call.reject("Missing backup filename or contents.");
+            call.reject("Missing filename or contents.");
             return;
         }
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("application/json")
+            .setType(mimeType)
             .putExtra(Intent.EXTRA_TITLE, filename);
         try {
             startActivityForResult(call, intent, "saveResult");
@@ -48,7 +57,7 @@ public class BackupFilePlugin extends Plugin {
         Uri uri = result.getData() == null ? null : result.getData().getData();
         String contents = call.getString("contents");
         if (uri == null || contents == null) {
-            call.reject("Android did not return a backup file.");
+            call.reject("Android did not return a file.");
             return;
         }
         execute(() -> {
@@ -56,7 +65,7 @@ public class BackupFilePlugin extends Plugin {
                 if (output == null) throw new IOException("Could not open the selected file.");
                 output.write(contents.getBytes(StandardCharsets.UTF_8));
             } catch (IOException | SecurityException error) {
-                call.reject("Could not save the backup file.", error);
+                call.reject("Could not save the file.", error);
                 return;
             }
             call.resolve(new JSObject().put("saved", true));

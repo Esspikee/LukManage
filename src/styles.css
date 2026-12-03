@@ -1344,18 +1344,6 @@ select:focus {
   font-variant-numeric: tabular-nums;
 }
 
-.budget-coach li small {
-  display: block;
-  color: var(--muted);
-  margin: 4px 0 12px;
-}
-
-.budget-coach details label {
-  display: grid;
-  gap: 6px;
-  margin-top: 12px;
-}
-
 .table-shell {
   display: grid;
   gap: 6px;
